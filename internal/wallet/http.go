@@ -7,26 +7,26 @@ import (
 	"time"
 
 	"github.com/donaina/echo/internal/ledger"
+	"github.com/donaina/echo/internal/platform/caller"
 	apperr "github.com/donaina/echo/internal/platform/errors"
 	"github.com/donaina/echo/internal/platform/idempotency"
-	"github.com/donaina/echo/internal/platform/servicetoken"
 )
 
-// NewHandler returns the wallet's internal HTTP face. Every route requires
-// the shared service token and a caller identity: until Stage 4 there is no
-// user authentication, and this boundary is deliberately temporary.
-func NewHandler(svc *Service, serviceToken string, idem *idempotency.Middleware) *http.ServeMux {
+// NewHandler returns the wallet's internal HTTP face. Every route requires a
+// verified caller identity: the gateway forwards a user, the transfer service
+// forwards the user it acts for. Ownership is decided here, next to the
+// money, not at the edge.
+func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middleware) *http.ServeMux {
 	h := &handler{svc: svc}
 	mux := http.NewServeMux()
-	guard := func(next http.Handler) http.Handler {
-		return servicetoken.Require(serviceToken, next)
-	}
+	guard := verifier.Middleware
 	money := func(next http.Handler) http.Handler {
 		if idem != nil {
 			next = idem.Handler(next)
 		}
 		return guard(next)
 	}
+	mux.Handle("POST /wallets", guard(http.HandlerFunc(h.create)))
 	mux.Handle("POST /wallets/{id}/fund", money(http.HandlerFunc(h.fund)))
 	mux.Handle("POST /wallets/{id}/withdraw", money(http.HandlerFunc(h.withdraw)))
 	mux.Handle("POST /transfers/internal", money(http.HandlerFunc(h.transfer)))
@@ -41,6 +41,19 @@ func NewHandler(svc *Service, serviceToken string, idem *idempotency.Middleware)
 
 type handler struct {
 	svc *Service
+}
+
+// actor is the verified identity of the request. The middleware guarantees it
+// is present on every route.
+func actor(r *http.Request) Actor {
+	id, _ := caller.From(r.Context())
+	return ActorFrom(id)
+}
+
+func correlation(r *http.Request) string { return caller.Correlation(r) }
+
+type createWalletRequest struct {
+	Currency string `json:"currency"`
 }
 
 type fundRequest struct {
@@ -65,19 +78,41 @@ type transferRequest struct {
 	Reference   string `json:"reference"`
 }
 
+func (h *handler) create(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[createWalletRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	account, err := h.svc.CreateWallet(r.Context(), actor(r), req.Currency)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, walletResponse{
+		ID:               account.ID,
+		Status:           string(account.Status),
+		Currency:         account.Currency,
+		LedgerBalance:    0,
+		AvailableBalance: 0,
+		OpenHolds:        0,
+		CreatedAt:        account.CreatedAt,
+	})
+}
+
 func (h *handler) fund(w http.ResponseWriter, r *http.Request) {
 	req, err := decode[fundRequest](w, r)
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
 	}
-	tx, err := h.svc.Fund(r.Context(), FundCommand{
+	tx, err := h.svc.Fund(r.Context(), actor(r), FundCommand{
 		WalletID:    r.PathValue("id"),
 		AmountMinor: req.AmountMinor,
 		Currency:    req.Currency,
 		SourceRef:   req.SourceRef,
 		Reference:   req.Reference,
-	}, servicetoken.Caller(r), servicetoken.Correlation(r))
+	}, correlation(r))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -91,13 +126,13 @@ func (h *handler) withdraw(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	tx, err := h.svc.Withdraw(r.Context(), WithdrawCommand{
+	tx, err := h.svc.Withdraw(r.Context(), actor(r), WithdrawCommand{
 		WalletID:       r.PathValue("id"),
 		AmountMinor:    req.AmountMinor,
 		Currency:       req.Currency,
 		DestinationRef: req.DestinationRef,
 		Reference:      req.Reference,
-	}, servicetoken.Caller(r), servicetoken.Correlation(r))
+	}, correlation(r))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -111,7 +146,7 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	tx, err := h.svc.Transfer(r.Context(), TransferCommand(req), servicetoken.Caller(r), servicetoken.Correlation(r))
+	tx, err := h.svc.Transfer(r.Context(), actor(r), TransferCommand(req), correlation(r))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -120,7 +155,7 @@ func (h *handler) transfer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) wallet(w http.ResponseWriter, r *http.Request) {
-	view, err := h.svc.Wallet(r.Context(), r.PathValue("id"))
+	view, err := h.svc.Wallet(r.Context(), actor(r), r.PathValue("id"))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -146,7 +181,7 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	page, err := h.svc.Entries(r.Context(), r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
+	page, err := h.svc.Entries(r.Context(), actor(r), r.PathValue("id"), r.URL.Query().Get("cursor"), limit)
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -194,14 +229,14 @@ func (h *handler) placeHold(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	hold, err := h.svc.PlaceHold(r.Context(), HoldCommand{
+	hold, err := h.svc.PlaceHold(r.Context(), actor(r), HoldCommand{
 		HoldID:      req.HoldID,
 		AccountID:   req.AccountID,
 		AmountMinor: req.AmountMinor,
 		Currency:    req.Currency,
 		Reference:   req.Reference,
 		TTL:         time.Duration(req.TTLSeconds) * time.Second,
-	}, servicetoken.Caller(r))
+	})
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -210,7 +245,7 @@ func (h *handler) placeHold(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) capture(w http.ResponseWriter, r *http.Request) {
-	hold, tx, err := h.svc.Capture(r.Context(), r.PathValue("id"))
+	hold, tx, err := h.svc.Capture(r.Context(), actor(r), r.PathValue("id"))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -221,7 +256,7 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request) {
 func (h *handler) release(w http.ResponseWriter, r *http.Request) {
 	// The body is optional; an empty one is a release with no note.
 	_, _ = decode[releaseRequest](w, r)
-	hold, err := h.svc.Release(r.Context(), r.PathValue("id"))
+	hold, err := h.svc.Release(r.Context(), actor(r), r.PathValue("id"))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -235,7 +270,7 @@ func (h *handler) reverse(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	tx, err := h.svc.Reverse(r.Context(), r.PathValue("id"), req.Reason, servicetoken.Caller(r), servicetoken.Correlation(r))
+	tx, err := h.svc.Reverse(r.Context(), actor(r), r.PathValue("id"), req.Reason, correlation(r))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return

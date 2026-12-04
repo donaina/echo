@@ -82,13 +82,26 @@ X-Echo-Caller: {"service":"gateway","sub":"01J...","scope":["wallet:write"],"iat
 X-Echo-Caller-Signature: <Ed25519 over the canonical header JSON>
 ```
 
-The callee verifies the signature against the gateway's public key. The user's `sub` is
-carried as data; the *authority* to make the call is carried by the signature. This is
-what lets `wallet` make its own authorisation decision instead of trusting the gateway to
-have made it.
+The callee verifies the signature against the caller's public key, which it reads from a
+trust directory at startup. The user's `sub` is carried as data; the *authority* to make
+the call is carried by the signature. This is what lets `wallet` make its own
+authorisation decision instead of trusting the gateway to have made it.
 
-**The S2 static service token is deleted in S4.** A shared bearer token with no identity
-is not authentication; it is a password every service knows.
+**Built in Stage 4, with three properties worth naming:**
+
+- **The assertion lives 30 seconds.** It is a statement about a request, not a session.
+  The gateway is the only place the revocation denylist is consulted, and the short TTL
+  bounds how long a callee can act on an assertion after a logout.
+- **Callers are identified by the key that signed, not the name in the header.** A
+  service claiming to be `gateway` with a signature made by the transfer service's key
+  is refused. Each service has its own key pair; only public halves are shared.
+- **The transfer service re-signs rather than forwards.** It verifies the gateway's
+  assertion, then signs its own, carrying the same `sub` and only its
+  `wallet:internal` scope. The wallet requires that scope *and* checks the subject
+  against the account's owner, so the saga can only touch the requesting user's money.
+
+**The S2 static service token is deleted, not deprecated.** A shared bearer token with
+no identity is not authentication; it is a password every service knows.
 
 ---
 

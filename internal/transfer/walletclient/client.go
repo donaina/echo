@@ -14,23 +14,25 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/transfer"
 )
 
-// Client calls the wallet's internal API with the shared service token.
+// Client calls the wallet's internal API, signing each call as the transfer
+// service acting for the user the saga belongs to.
 type Client struct {
-	base  *url.URL
-	token string
-	http  *http.Client
+	base   *url.URL
+	signer *caller.Signer
+	http   *http.Client
 }
 
 // New returns a Client for baseURL.
-func New(baseURL, token string) (*Client, error) {
+func New(baseURL string, signer *caller.Signer) (*Client, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("wallet client: %q is not a URL", baseURL)
 	}
-	return &Client{base: u, token: token, http: &http.Client{Timeout: 5 * time.Second}}, nil
+	return &Client{base: u, signer: signer, http: &http.Client{Timeout: 5 * time.Second}}, nil
 }
 
 // Hold reserves money in the source wallet.
@@ -94,8 +96,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("wallet: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Echo-Service-Token", c.token)
-	req.Header.Set("X-Echo-Caller", "transfer")
+	id, _ := caller.From(ctx)
+	if err := c.signer.SetHeaders(req, id); err != nil {
+		return fmt.Errorf("wallet: sign request: %w", err)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

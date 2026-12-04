@@ -4,26 +4,44 @@ package transfer_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/idempotency"
 	"github.com/donaina/echo/internal/transfer"
 )
 
-const testToken = "transfer-test-token"
+var (
+	gwOnce   sync.Once
+	gwSigner *caller.Signer
+	gwPub    ed25519.PublicKey
+)
 
 func setupHTTP(t *testing.T) (*httptest.Server, *fixture) {
 	t.Helper()
+	gwOnce.Do(func() {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			panic(err)
+		}
+		gwPub = pub
+		gwSigner = caller.NewSigner("gateway", priv, time.Minute)
+	})
 	f := newFixture(t)
 	idem := idempotency.NewMiddleware(idempotency.NewStore(f.pool), nil)
-	srv := httptest.NewServer(transfer.NewHandler(transfer.NewService(f.store, nil), testToken, idem))
+	verifier := caller.NewVerifier(map[string]ed25519.PublicKey{"gateway": gwPub})
+	srv := httptest.NewServer(transfer.NewHandler(transfer.NewService(f.store, nil), verifier, idem))
 	t.Cleanup(srv.Close)
 	return srv, f
 }
@@ -35,8 +53,11 @@ func callTransfer(t *testing.T, srv *httptest.Server, method, path, body, key st
 		t.Fatalf("build request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Echo-Service-Token", testToken)
-	req.Header.Set("X-Echo-Caller", "test-suite")
+	if err := gwSigner.SetHeaders(req, caller.Identity{
+		Subject: "user-alice", Scopes: []string{"transfer:create", "transfer:read"},
+	}); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
@@ -129,10 +150,11 @@ func TestHTTPTransferRequiresAKeyAndAToken(t *testing.T) {
 
 	status, _ = callTransfer(t, srv, http.MethodPost, "/transfers", body,
 		"key-"+ulid.Make().String(), func(r *http.Request) {
-			r.Header.Del("X-Echo-Service-Token")
+			r.Header.Del(caller.Header)
+			r.Header.Del(caller.SignatureHeader)
 		})
 	if status != http.StatusUnauthorized {
-		t.Fatalf("no token = %d, want 401", status)
+		t.Fatalf("no caller assertion = %d, want 401", status)
 	}
 
 	status, _ = callTransfer(t, srv, http.MethodPost, "/transfers", `{"from_account":"not-a-ulid","destination":"x","amount_minor":1,"currency":"NGN"}`,

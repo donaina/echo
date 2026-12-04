@@ -119,13 +119,27 @@ request.
 
 ### Auth (`/v1/auth`)
 
+**Built.** These are public routes on the gateway, which proxies them to the auth
+service without asserting a caller: there is nobody authenticated yet.
+
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | POST | `/register` | none | Create a user and credential |
 | POST | `/login` | none | Issue access and refresh tokens |
-| POST | `/refresh` | refresh cookie | Rotate tokens |
+| POST | `/refresh` | refresh cookie or body | Rotate tokens |
 | POST | `/logout` | bearer | Revoke the session |
+| POST | `/introspect` | none (internal port in production) | Is this token live? |
 | GET | `/.well-known/jwks.json` | none | Signing keys |
+
+Access tokens are EdDSA (Ed25519), 15 minutes, claims `sub`, `sid`, `scope`, `iss`,
+`aud`, `iat`, `exp`. Refresh tokens are opaque, 30 days, rotated on every use, and a
+reused one revokes its whole family. Logout writes the session's `sid` to Redis, and
+the gateway refuses it immediately rather than when the token expires.
+
+Scopes today: a customer carries `transfer:create`; an operator carries
+`wallet:read`, `wallet:write`, `transfer:create`, `transfer:read` and the operator
+scopes. `wallet:read` means "read any wallet" and is therefore an operator scope — a
+customer's read is authorised by ownership in the wallet, not by a scope.
 
 Login response:
 
@@ -146,26 +160,33 @@ JavaScript.
 
 ### Wallet (`/v1/wallets`)
 
-**Internal boundary.** The money endpoints below are served on the wallet's **internal
-port** (8182), not the public edge, behind `X-Echo-Service-Token` and `X-Echo-Caller`.
-Every money write requires an `Idempotency-Key`; the `Auth` column describes the
-target state from Stage 4.
+**Built.** These routes are public through the gateway and served by the wallet on its
+internal port, which accepts only a **signed caller assertion** (`X-Echo-Caller` and
+`X-Echo-Caller-Signature`): the gateway signs, on behalf of the token's subject. The
+wallet decides ownership against the account row it is about to change. Every money
+write requires an `Idempotency-Key`.
 
 | Method | Path | Auth | Idempotent | Purpose |
 |---|---|---|---|---|
-| GET | `/{id}` | owner | — | Balances and status |
-| GET | `/{id}/entries` | owner | — | Entry history |
-| GET | `/{id}/holds` | owner | — | Open holds |
-| POST | `/{id}/fund` | owner or operator | required | Credit a wallet |
+| POST | `/` | bearer | — | Open a wallet for the caller |
+| GET | `/{id}` | owner or operator | — | Balances and status |
+| GET | `/{id}/entries` | owner or operator | — | Entry history |
+| GET | `/{id}/holds` | owner or operator | — | Open holds |
+| POST | `/{id}/fund` | operator (`wallet:write`) | required | Credit a wallet |
 | POST | `/{id}/withdraw` | owner | required | Debit a wallet |
 | POST | `/holds` | service | by `hold_id` | Reserve money for a saga |
 | POST | `/holds/{id}/capture` | service | by hold state | Turn a hold into a transaction |
 | POST | `/holds/{id}/release` | service | by hold state | Return a reservation |
 | POST | `/transactions/{id}/reverse` | service | by unique reversal | Compensate a capture |
 
-The hold and reversal routes are the saga's private surface; they are not part of the
-customer API. A hold changes `available_balance` and produces no entries. Only a
-capture posts a transaction, and it pays the held money into settlement.
+The hold and reversal routes are the saga's private surface; they are **not** routed
+by the gateway and require the transfer service's `wallet:internal` scope. A hold
+changes `available_balance` and produces no entries. Only a capture posts a
+transaction, and it pays the held money into settlement.
+
+The gateway enforces authentication and the coarse scope (`wallet:write` for funding,
+`transfer:create` for transfers); the wallet enforces ownership. A customer's request
+for someone else's wallet is `403`, and nothing moves.
 
 Wallet response:
 
@@ -210,16 +231,17 @@ transaction whose legs all touch the same account.
 
 ### Transfers (`/v1/transfers`)
 
-**Stage 3 (built).** `POST /transfers` opens a saga and returns `202 Accepted` with the
-saga id. It is served on the transfer service's **internal port** (8183) behind the
-service token, and it requires an `Idempotency-Key`. The `/internal` and `/external`
-routes below are the Stage 4 and Stage 8 surface; the atomic internal transfer already
-exists as the wallet's `POST /transfers/internal`.
+**Built.** `POST /transfers` opens a saga and returns `202 Accepted` with the saga id;
+`GET /transfers/{id}` returns its state to the user who opened it, or to an operator
+with `transfer:read`. Both are public through the gateway and served by the transfer
+service behind a signed caller assertion. `POST /transfers` requires an
+`Idempotency-Key`. `/external` is Stage 8; the atomic internal transfer is the
+wallet's `POST /transfers/internal`.
 
 | Method | Path | Auth | Idempotent | Returns |
 |---|---|---|---|---|
-| POST | `/transfers` | service | required | `202` saga created |
-| GET | `/transfers/{id}` | service | — | Saga state |
+| POST | `/transfers` | owner of source | required | `202` saga created |
+| GET | `/transfers/{id}` | owner or `transfer:read` | — | Saga state |
 | POST | `/internal` | owner of source | required | `201` posted |
 | POST | `/external` | owner of source | required | `202` accepted |
 

@@ -11,9 +11,9 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/donaina/echo/internal/platform/caller"
 	apperr "github.com/donaina/echo/internal/platform/errors"
 	"github.com/donaina/echo/internal/platform/idempotency"
-	"github.com/donaina/echo/internal/platform/servicetoken"
 )
 
 // Tenant is the single tenant this release serves (ADR 0007).
@@ -42,8 +42,11 @@ type CreateCommand struct {
 	Reference   string
 }
 
-// Create opens a saga and returns it in the received state.
-func (s *Service) Create(ctx context.Context, cmd CreateCommand, by, correlationID string) (Saga, error) {
+// Create opens a saga and returns it in the received state. The subject is
+// the user who owns the source wallet; the transfer service records it and
+// forwards it to the wallet on every step.
+func (s *Service) Create(ctx context.Context, cmd CreateCommand, callerID caller.Identity, correlationID string) (Saga, error) {
+	by := callerID.Subject
 	from, err := requireID("from_account", cmd.FromAccount)
 	if err != nil {
 		return Saga{}, err
@@ -59,7 +62,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand, by, correlation
 		return Saga{}, validation("currency", "must be a three-letter ISO 4217 code")
 	}
 	if strings.TrimSpace(by) == "" {
-		return Saga{}, validation("X-Echo-Caller", "the caller identity is required")
+		return Saga{}, apperr.New(apperr.Forbidden, "a transfer must name the user it is for")
 	}
 
 	saga, err := s.store.Create(ctx, ulid.Make().String(), Tenant, by, correlationID, Request{
@@ -78,22 +81,27 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand, by, correlation
 	return saga, nil
 }
 
-// Get returns one saga.
-func (s *Service) Get(ctx context.Context, id string) (Saga, error) {
+// Get returns one saga. Its owner, or a caller with transfer:read, may see it.
+func (s *Service) Get(ctx context.Context, id string, callerID caller.Identity) (Saga, error) {
 	id, err := requireID("transfer_id", id)
 	if err != nil {
 		return Saga{}, err
 	}
-	return s.store.Get(ctx, id)
+	saga, err := s.store.Get(ctx, id)
+	if err != nil {
+		return Saga{}, err
+	}
+	if saga.CreatedBy != callerID.Subject && !callerID.Has("transfer:read") {
+		return Saga{}, apperr.New(apperr.Forbidden, "the caller may not read this transfer")
+	}
+	return saga, nil
 }
 
 // NewHandler returns the transfer service's internal HTTP face.
-func NewHandler(svc *Service, serviceToken string, idem *idempotency.Middleware) *http.ServeMux {
+func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middleware) *http.ServeMux {
 	h := &handler{svc: svc}
 	mux := http.NewServeMux()
-	guard := func(next http.Handler) http.Handler {
-		return servicetoken.Require(serviceToken, next)
-	}
+	guard := verifier.Middleware
 	money := func(next http.Handler) http.Handler {
 		if idem != nil {
 			next = idem.Handler(next)
@@ -123,7 +131,8 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		apperr.Write(w, r, err)
 		return
 	}
-	saga, err := h.svc.Create(r.Context(), CreateCommand(req), servicetoken.Caller(r), servicetoken.Correlation(r))
+	id, _ := caller.From(r.Context())
+	saga, err := h.svc.Create(r.Context(), CreateCommand(req), id, caller.Correlation(r))
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -132,7 +141,8 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) get(w http.ResponseWriter, r *http.Request) {
-	saga, err := h.svc.Get(r.Context(), r.PathValue("id"))
+	id, _ := caller.From(r.Context())
+	saga, err := h.svc.Get(r.Context(), r.PathValue("id"), id)
 	if err != nil {
 		apperr.Write(w, r, err)
 		return

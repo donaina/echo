@@ -11,9 +11,11 @@ import (
 	"time"
 
 	walletmigrations "github.com/donaina/echo/db/wallet"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
 	"github.com/donaina/echo/internal/platform/idempotency"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
 	"github.com/donaina/echo/internal/platform/postgres"
@@ -77,13 +79,18 @@ func run() error {
 		return err
 	}
 
-	// The internal API is behind a temporary shared token until Stage 4
-	// replaces it with mTLS and a signed caller identity. It has no default.
-	serviceToken := r.Required("WALLET_SERVICE_TOKEN")
+	// The internal API accepts only callers whose signature verifies against
+	// a key in the trust directory: the gateway, and the transfer service.
+	trustDir := r.Required("WALLET_TRUST_DIR")
 	internalAddr := r.String("WALLET_INTERNAL_ADDR", ":8182")
 	if err := r.Err(); err != nil {
 		return err
 	}
+	trusted, err := keys.LoadPublicDir(trustDir)
+	if err != nil {
+		return err
+	}
+	verifier := caller.NewVerifier(trusted)
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
 		Service: "wallet",
@@ -110,7 +117,7 @@ func run() error {
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
 	idemStore := idempotency.NewStore(pool)
-	internal := wallet.NewHandler(svc, serviceToken, idempotency.NewMiddleware(idemStore, logger))
+	internal := wallet.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger))
 
 	// Two housekeeping loops: expired idempotency keys, and holds whose saga
 	// died. Both are safety nets, not the primary path.

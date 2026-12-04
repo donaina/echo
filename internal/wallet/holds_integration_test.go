@@ -25,7 +25,7 @@ func TestHoldLifecycle(t *testing.T) {
 	fund(t, s, settlement, alice, 1_000)
 
 	holdID := ulid.Make().String()
-	hold, err := s.PlaceHold(ctx, holdID, alice.ID, 300, "NGN", "saga-1", "test-suite", time.Hour)
+	hold, err := s.PlaceHold(ctx, saga(alice), holdID, alice.ID, 300, "NGN", "saga-1", time.Hour)
 	if err != nil {
 		t.Fatalf("PlaceHold: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestHoldLifecycle(t *testing.T) {
 		t.Fatalf("hold = %+v", hold)
 	}
 
-	view, err := s.Wallet(ctx, alice.ID)
+	view, err := s.Wallet(ctx, asOwner(alice), alice.ID)
 	if err != nil {
 		t.Fatalf("Wallet: %v", err)
 	}
@@ -41,24 +41,24 @@ func TestHoldLifecycle(t *testing.T) {
 		t.Fatalf("after reserve: ledger %d available %d, want 1000/700", view.LedgerBalance, view.AvailableBalance)
 	}
 
-	if _, err := s.Withdraw(ctx, alice.ID, 800, "NGN", "", "ref", "test", "corr"); !hasCode(err, apperr.InsufficientFunds) {
+	if _, err := s.Withdraw(ctx, asOwner(alice), alice.ID, 800, "NGN", "", "ref", "corr"); !hasCode(err, apperr.InsufficientFunds) {
 		t.Fatalf("withdraw above available = %v, want insufficient_funds", err)
 	}
 
-	captured, tx, err := s.Capture(ctx, holdID)
+	captured, tx, err := s.Capture(ctx, saga(alice), holdID)
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
 	if captured.Status != ledger.HoldCaptured || captured.TransactionID == nil || *captured.TransactionID != tx.ID {
 		t.Fatalf("captured hold = %+v", captured)
 	}
-	view, _ = s.Wallet(ctx, alice.ID)
+	view, _ = s.Wallet(ctx, asOwner(alice), alice.ID)
 	if view.LedgerBalance != 700 || view.AvailableBalance != 700 {
 		t.Fatalf("after capture: ledger %d available %d, want 700/700", view.LedgerBalance, view.AvailableBalance)
 	}
 
 	// Capturing again returns the original transaction, not a second one.
-	again, tx2, err := s.Capture(ctx, holdID)
+	again, tx2, err := s.Capture(ctx, saga(alice), holdID)
 	if err != nil {
 		t.Fatalf("second Capture: %v", err)
 	}
@@ -68,23 +68,23 @@ func TestHoldLifecycle(t *testing.T) {
 
 	// A release puts availability back without moving money.
 	releaseID := ulid.Make().String()
-	if _, err := s.PlaceHold(ctx, releaseID, alice.ID, 200, "NGN", "saga-2", "test-suite", time.Hour); err != nil {
+	if _, err := s.PlaceHold(ctx, saga(alice), releaseID, alice.ID, 200, "NGN", "saga-2", time.Hour); err != nil {
 		t.Fatalf("PlaceHold: %v", err)
 	}
-	view, _ = s.Wallet(ctx, alice.ID)
+	view, _ = s.Wallet(ctx, asOwner(alice), alice.ID)
 	if view.AvailableBalance != 500 {
 		t.Fatalf("available with two holds = %d, want 500", view.AvailableBalance)
 	}
-	released, err := s.Release(ctx, releaseID)
+	released, err := s.Release(ctx, saga(alice), releaseID)
 	if err != nil || released.Status != ledger.HoldReleased {
 		t.Fatalf("Release = %+v, %v", released, err)
 	}
-	view, _ = s.Wallet(ctx, alice.ID)
+	view, _ = s.Wallet(ctx, asOwner(alice), alice.ID)
 	if view.LedgerBalance != 700 || view.AvailableBalance != 700 {
 		t.Fatalf("after release: ledger %d available %d", view.LedgerBalance, view.AvailableBalance)
 	}
 	// Releasing twice is a no-op.
-	if again, err := s.Release(ctx, releaseID); err != nil || again.Status != ledger.HoldReleased {
+	if again, err := s.Release(ctx, saga(alice), releaseID); err != nil || again.Status != ledger.HoldReleased {
 		t.Fatalf("second Release = %+v, %v", again, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestConcurrentHoldsCannotOversubscribe(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < attempts; i++ {
 		wg.Go(func() {
-			_, err := s.PlaceHold(ctx, ulid.Make().String(), alice.ID, 1, "NGN", "", "test-suite", time.Hour)
+			_, err := s.PlaceHold(ctx, saga(alice), ulid.Make().String(), alice.ID, 1, "NGN", "", time.Hour)
 			results <- err
 		})
 	}
@@ -146,7 +146,7 @@ func TestHoldExpiryReleasesAvailability(t *testing.T) {
 	fund(t, s, settlement, alice, 400)
 
 	holdID := ulid.Make().String()
-	if _, err := s.PlaceHold(ctx, holdID, alice.ID, 400, "NGN", "", "test-suite", 50*time.Millisecond); err != nil {
+	if _, err := s.PlaceHold(ctx, saga(alice), holdID, alice.ID, 400, "NGN", "", 50*time.Millisecond); err != nil {
 		t.Fatalf("PlaceHold: %v", err)
 	}
 	if avail, _ := s.Available(ctx, alice.ID); avail != 0 {
@@ -161,7 +161,7 @@ func TestHoldExpiryReleasesAvailability(t *testing.T) {
 	if avail, _ := s.Available(ctx, alice.ID); avail != 400 {
 		t.Fatalf("available after expiry = %d, want 400", avail)
 	}
-	if _, _, err := s.Capture(ctx, holdID); err == nil {
+	if _, _, err := s.Capture(ctx, saga(alice), holdID); err == nil {
 		t.Fatal("captured an expired hold")
 	}
 }
@@ -173,34 +173,41 @@ func TestHTTPHoldEndpoints(t *testing.T) {
 	settlement := mustSystemAccount(t, store, ledger.AccountSettlement)
 	fund(t, store, settlement, alice, 1_000)
 
+	asTransfer := transferFor(owner)
 	holdID := ulid.Make().String()
 	body := fmt.Sprintf(`{"hold_id":%q,"account_id":%q,"amount_minor":300,"currency":"NGN","reference":"saga-1","ttl_seconds":600}`, holdID, alice.ID)
-	status, raw := call(t, srv, http.MethodPost, "/holds", body)
+	status, _, raw := callAs(t, srv, http.MethodPost, "/holds", body, trSigner, asTransfer)
 	if status != http.StatusCreated {
 		t.Fatalf("place hold = %d: %s", status, raw)
 	}
-	if got := getWallet(t, srv, alice.ID).AvailableBalance; got != 700 {
+	if got := getWalletAs(t, srv, alice.ID, customer(owner)).AvailableBalance; got != 700 {
 		t.Fatalf("available = %d, want 700", got)
 	}
 
-	status, raw = call(t, srv, http.MethodPost, "/holds/"+holdID+"/capture", "")
+	// The user cannot hold their own money: only the transfer service may.
+	status, _, _ = callAs(t, srv, http.MethodPost, "/holds", body, gwSigner, customer(owner))
+	if status != http.StatusForbidden {
+		t.Fatalf("customer placing a hold = %d, want 403", status)
+	}
+
+	status, _, raw = callAs(t, srv, http.MethodPost, "/holds/"+holdID+"/capture", "", trSigner, asTransfer)
 	if status != http.StatusOK {
 		t.Fatalf("capture = %d: %s", status, raw)
 	}
-	if got := getWallet(t, srv, alice.ID).LedgerBalance; got != 700 {
+	if got := getWalletAs(t, srv, alice.ID, customer(owner)).LedgerBalance; got != 700 {
 		t.Fatalf("ledger after capture = %d, want 700", got)
 	}
 
 	releaseID := ulid.Make().String()
 	body = fmt.Sprintf(`{"hold_id":%q,"account_id":%q,"amount_minor":100,"currency":"NGN"}`, releaseID, alice.ID)
-	if status, raw := call(t, srv, http.MethodPost, "/holds", body); status != http.StatusCreated {
+	if status, _, raw := callAs(t, srv, http.MethodPost, "/holds", body, trSigner, asTransfer); status != http.StatusCreated {
 		t.Fatalf("place hold = %d: %s", status, raw)
 	}
-	status, raw = call(t, srv, http.MethodPost, "/holds/"+releaseID+"/release", `{"reason":"cancelled"}`)
+	status, _, raw = callAs(t, srv, http.MethodPost, "/holds/"+releaseID+"/release", `{"reason":"cancelled"}`, trSigner, asTransfer)
 	if status != http.StatusOK {
 		t.Fatalf("release = %d: %s", status, raw)
 	}
-	if got := getWallet(t, srv, alice.ID).AvailableBalance; got != 700 {
+	if got := getWalletAs(t, srv, alice.ID, customer(owner)).AvailableBalance; got != 700 {
 		t.Fatalf("available after release = %d, want 700", got)
 	}
 }
@@ -213,7 +220,7 @@ func TestHTTPIdempotentReplay(t *testing.T) {
 	body := `{"amount_minor":1000,"currency":"NGN","reference":"opening"}`
 	path := "/wallets/" + alice.ID + "/fund"
 
-	first, firstHeader, firstBody := callHeaders(t, srv, http.MethodPost, path, body, func(r *http.Request) {
+	first, firstHeader, firstBody := callAs(t, srv, http.MethodPost, path, body, gwSigner, ops(), func(r *http.Request) {
 		r.Header.Set("Idempotency-Key", key)
 	})
 	if first != http.StatusCreated {
@@ -223,8 +230,8 @@ func TestHTTPIdempotentReplay(t *testing.T) {
 		t.Fatalf("first replay header = %q", firstHeader.Get("Idempotent-Replayed"))
 	}
 
-	replay, replayHeader, replayBody := callHeaders(t, srv, http.MethodPost, path,
-		`{ "currency": "NGN", "amount_minor": 1000, "reference": "opening" }`,
+	replay, replayHeader, replayBody := callAs(t, srv, http.MethodPost, path,
+		`{ "currency": "NGN", "amount_minor": 1000, "reference": "opening" }`, gwSigner, ops(),
 		func(r *http.Request) { r.Header.Set("Idempotency-Key", key) })
 	if replay != http.StatusCreated || string(replayBody) != string(firstBody) {
 		t.Fatalf("replay = %d %s", replay, replayBody)
@@ -232,17 +239,17 @@ func TestHTTPIdempotentReplay(t *testing.T) {
 	if replayHeader.Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("replay header = %q", replayHeader.Get("Idempotent-Replayed"))
 	}
-	if got := getWallet(t, srv, alice.ID).LedgerBalance; got != 1000 {
+	if got := getWalletAs(t, srv, alice.ID, customer(owner)).LedgerBalance; got != 1000 {
 		t.Fatalf("balance after replay = %d, want 1000", got)
 	}
 
-	conflict, _, conflictBody := callHeaders(t, srv, http.MethodPost, path, `{"amount_minor":2000,"currency":"NGN"}`,
-		func(r *http.Request) { r.Header.Set("Idempotency-Key", key) })
+	conflict, _, conflictBody := callAs(t, srv, http.MethodPost, path, `{"amount_minor":2000,"currency":"NGN"}`,
+		gwSigner, ops(), func(r *http.Request) { r.Header.Set("Idempotency-Key", key) })
 	if conflict != http.StatusUnprocessableEntity || decodeProblem(t, conflictBody).Code != "idempotency_key_reused" {
 		t.Fatalf("reuse = %d: %s", conflict, conflictBody)
 	}
 
-	missing, _, missingBody := callHeaders(t, srv, http.MethodPost, path, body, func(r *http.Request) {
+	missing, _, missingBody := callAs(t, srv, http.MethodPost, path, body, gwSigner, ops(), func(r *http.Request) {
 		r.Header.Del("Idempotency-Key")
 	})
 	if missing != http.StatusBadRequest || decodeProblem(t, missingBody).Code != "idempotency_key_required" {

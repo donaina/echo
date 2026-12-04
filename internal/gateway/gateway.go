@@ -1,0 +1,309 @@
+// Package gateway is the only public surface. It verifies tokens, applies
+// rate limits, signs a caller identity for the service behind it, and proxies.
+// It makes no authorisation decision about money: the wallet does that,
+// against the account row it is about to debit.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/donaina/echo/internal/platform/caller"
+	apperr "github.com/donaina/echo/internal/platform/errors"
+)
+
+// SessionDenylist is the revocation list. The gateway reads it; the auth
+// service writes it.
+type SessionDenylist interface {
+	Denied(ctx context.Context, sessionID string) (bool, error)
+}
+
+// Config wires the gateway.
+type Config struct {
+	Auth     *url.URL
+	Wallet   *url.URL
+	Transfer *url.URL
+
+	Verifier *Verifier
+	Limiter  *Limiter
+	Denylist SessionDenylist
+	Signer   *caller.Signer
+	Logger   *slog.Logger
+	Client   *http.Client
+
+	// UpstreamTimeout is shorter than any downstream service's read timeout,
+	// so the gateway is never the last one waiting.
+	UpstreamTimeout time.Duration
+	MaxBodyBytes    int64
+}
+
+// Gateway routes public requests to the services behind them.
+type Gateway struct {
+	cfg Config
+	mux *http.ServeMux
+}
+
+// New builds the gateway's handler.
+func New(cfg Config) *Gateway {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if cfg.Client == nil {
+		t := cfg.UpstreamTimeout
+		if t <= 0 {
+			t = 3 * time.Second
+		}
+		cfg.Client = &http.Client{Timeout: t}
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = 1 << 20
+	}
+	g := &Gateway{cfg: cfg, mux: http.NewServeMux()}
+
+	// Public identity routes. They carry no caller assertion: there is no
+	// authenticated caller yet.
+	g.public("POST /v1/auth/register", cfg.Auth, "/auth/register", "auth:register", true)
+	g.public("POST /v1/auth/login", cfg.Auth, "/auth/login", "auth:login", true)
+	g.public("POST /v1/auth/refresh", cfg.Auth, "/auth/refresh", "auth:login", false)
+	g.public("POST /v1/auth/logout", cfg.Auth, "/auth/logout", "default", false)
+	g.public("POST /v1/auth/introspect", cfg.Auth, "/auth/introspect", "default", false)
+	g.public("GET /v1/auth/.well-known/jwks.json", cfg.Auth, "/auth/.well-known/jwks.json", "default", false)
+
+	// Money routes. The gateway establishes identity and scope; ownership is
+	// the wallet's decision.
+	g.authed("POST /v1/wallets", cfg.Wallet, "/wallets", "wallet:write", nil)
+	g.authed("GET /v1/wallets/{id}", cfg.Wallet, "/wallets/{id}", "wallet:read", nil)
+	g.authed("GET /v1/wallets/{id}/entries", cfg.Wallet, "/wallets/{id}/entries", "wallet:read", nil)
+	g.authed("POST /v1/wallets/{id}/fund", cfg.Wallet, "/wallets/{id}/fund", "wallet:write", []string{"wallet:write"})
+	g.authed("POST /v1/wallets/{id}/withdraw", cfg.Wallet, "/wallets/{id}/withdraw", "wallet:write", nil)
+	g.authed("POST /v1/transfers/internal", cfg.Wallet, "/transfers/internal", "transfer:create", []string{"transfer:create"})
+	g.authed("POST /v1/transfers", cfg.Transfer, "/transfers", "transfer:create", []string{"transfer:create"})
+	g.authed("GET /v1/transfers/{id}", cfg.Transfer, "/transfers/{id}", "transfer:read", nil)
+
+	// Everything else is not part of the API.
+	g.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		apperr.Write(w, r, apperr.New(apperr.NotFound, "no such route"))
+	})
+	return g
+}
+
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.mux.ServeHTTP(w, r) }
+
+// public registers a route that needs no access token.
+func (g *Gateway) public(pattern string, upstream *url.URL, path, class string, limitByEmail bool) {
+	g.mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := g.bufferBody(w, r)
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+		allowed, retry, err := g.limit(r.Context(), class, clientIP(r))
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+		if limitByEmail {
+			if email := emailFrom(body); email != "" {
+				okEmail, retryEmail, err := g.limit(r.Context(), class, "email:"+strings.ToLower(email))
+				if err != nil {
+					apperr.Write(w, r, err)
+					return
+				}
+				if !okEmail {
+					allowed, retry = false, retryEmail
+				}
+			}
+		}
+		if !allowed {
+			tooMany(w, r, retry)
+			return
+		}
+		g.forward(w, r, upstream, path, caller.Identity{}, body, true)
+	}))
+}
+
+// authed registers a route that requires a valid access token.
+func (g *Gateway) authed(pattern string, upstream *url.URL, path, class string, required []string) {
+	g.mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := g.bufferBody(w, r)
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+		token, err := g.verifyBearer(r)
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+		for _, scope := range required {
+			if !token.Has(scope) {
+				apperr.Write(w, r, apperr.New(apperr.Forbidden,
+					"the token does not carry "+scope))
+				return
+			}
+		}
+		allowed, retry, err := g.limit(r.Context(), class, token.Subject)
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
+		}
+		if !allowed {
+			tooMany(w, r, retry)
+			return
+		}
+		// The user id travels as data; the authority to make the call is the
+		// signature. The wallet decides whether this subject owns the account.
+		g.forward(w, r, upstream, path, caller.Identity{
+			Subject: token.Subject,
+			Scopes:  token.Scopes,
+		}, body, false)
+	}))
+}
+
+func (g *Gateway) verifyBearer(r *http.Request) (Token, error) {
+	raw := bearerToken(r)
+	if raw == "" {
+		return Token{}, apperr.New(apperr.Unauthenticated, "an access token is required")
+	}
+	token, err := g.cfg.Verifier.Verify(raw)
+	if err != nil {
+		return Token{}, apperr.New(apperr.TokenExpired, "the access token is not valid")
+	}
+	if g.cfg.Denylist != nil {
+		denied, err := g.cfg.Denylist.Denied(r.Context(), token.SessionID)
+		if err != nil {
+			// Redis is down. Access tokens live fifteen minutes; failing every
+			// request closed would be a larger outage than the revocation lag.
+			g.cfg.Logger.WarnContext(r.Context(), "denylist unavailable, allowing request", "err", err)
+		} else if denied {
+			return Token{}, apperr.New(apperr.Unauthenticated, "the session has been revoked")
+		}
+	}
+	return token, nil
+}
+
+func (g *Gateway) limit(ctx context.Context, class, principal string) (bool, time.Duration, error) {
+	if g.cfg.Limiter == nil {
+		return true, 0, nil
+	}
+	return g.cfg.Limiter.Allow(ctx, class, principal)
+}
+
+func (g *Gateway) bufferBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	limited := http.MaxBytesReader(w, r.Body, g.cfg.MaxBodyBytes)
+	body, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, apperr.New(apperr.ValidationFailed, "the request body is too large")
+	}
+	return body, nil
+}
+
+// forward sends the request upstream with a freshly built header set: nothing
+// the client sent that could look like an internal identity survives.
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, upstream *url.URL, path string, id caller.Identity, body []byte, passAuth bool) {
+	target := *upstream
+	target.Path = strings.ReplaceAll(path, "{id}", r.PathValue("id"))
+	target.RawQuery = r.URL.RawQuery
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
+	if err != nil {
+		apperr.Write(w, r, apperr.New(apperr.InternalError, "internal error"))
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	if accept := r.Header.Get("Accept"); accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	if passAuth {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		if cookie := r.Header.Get("Cookie"); cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+	}
+	if key := r.Header.Get("Idempotency-Key"); key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	if rid := r.Header.Get("X-Request-Id"); rid != "" {
+		req.Header.Set("X-Request-Id", rid)
+	}
+	if corr := r.Header.Get("X-Correlation-Id"); corr != "" {
+		req.Header.Set("X-Correlation-Id", corr)
+	}
+	// A public route has no authenticated caller, and the service behind it
+	// needs no assertion: only a request that carries a subject is signed.
+	if g.cfg.Signer != nil && id.Subject != "" {
+		if err := g.cfg.Signer.SetHeaders(req, id); err != nil {
+			apperr.Write(w, r, apperr.New(apperr.InternalError, "internal error"))
+			return
+		}
+	}
+
+	resp, err := g.cfg.Client.Do(req)
+	if err != nil {
+		g.cfg.Logger.WarnContext(r.Context(), "upstream failed", "path", target.Path, "err", err)
+		apperr.Write(w, r, apperr.New(apperr.DependencyUnavailable,
+			"the service behind the gateway did not answer"))
+		return
+	}
+	defer resp.Body.Close()
+
+	for _, h := range []string{
+		"Content-Type", "Set-Cookie", "Location", "Retry-After",
+		"Idempotent-Replayed", "Cache-Control",
+	} {
+		for _, v := range resp.Header.Values(h) {
+			w.Header().Add(h, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+func tooMany(w http.ResponseWriter, r *http.Request, retry time.Duration) {
+	if retry < time.Second {
+		retry = time.Second
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+	apperr.Write(w, r, apperr.New(apperr.RateLimited, "rate limit exceeded; retry later"))
+}
+
+func bearerToken(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func emailFrom(body []byte) string {
+	var v struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return ""
+	}
+	return v.Email
+}

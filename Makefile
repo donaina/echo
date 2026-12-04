@@ -10,7 +10,7 @@ DB_SERVICES := auth wallet transfer notification webhook recon
 RUN_DIR     := .run
 
 .PHONY: all build fmt fmt-check lint test test-race test-integration verify \
-        generate generate-check infra migrate up down reset logs clean
+        generate generate-check infra migrate up down reset logs clean keys seed-operator
 
 all: build
 
@@ -60,6 +60,20 @@ verify: fmt-check lint generate-check test-race build
 infra:
 	$(COMPOSE) up -d --wait postgres nats redis
 
+## Development keys: an Ed25519 token key for auth, and a caller key for each
+## service that calls another. Never overwrites an existing key.
+keys:
+	@go run ./cmd/devkeys -dir secrets
+
+## The operator account the local demo funds wallets with. Safe to run twice.
+seed-operator: build
+	@AUTH_DATABASE_URL="postgres://echo_auth_app:echo_auth@localhost:5432/echo_auth?sslmode=disable" \
+		AUTH_REDIS_URL="redis://localhost:6379" \
+		AUTH_SIGNING_KEY_FILE=secrets/jwt/auth.pem \
+		AUTH_OPERATOR_EMAIL="$${AUTH_OPERATOR_EMAIL:-ops@echo.local}" \
+		AUTH_OPERATOR_PASSWORD="$${AUTH_OPERATOR_PASSWORD:-operator password one}" \
+		./bin/auth -seed-operator
+
 ## Apply every service's embedded migrations to the local databases.
 migrate: build
 	@for s in $(DB_SERVICES); do \
@@ -77,18 +91,28 @@ up: infra build migrate
 		fi; \
 		url="postgres://echo_$${s}_app:echo_$${s}@localhost:5432/echo_$${s}?sslmode=disable"; \
 		nohup env "$$(echo $$s | tr '[:lower:]' '[:upper:]')_DATABASE_URL=$$url" \
-			WALLET_SERVICE_TOKEN="$${WALLET_SERVICE_TOKEN:-local-dev-service-token}" \
 			WALLET_INTERNAL_ADDR="$${WALLET_INTERNAL_ADDR:-:8182}" \
+			WALLET_TRUST_DIR="$${WALLET_TRUST_DIR:-secrets/trust}" \
 			WALLET_URL="$${WALLET_URL:-http://localhost:8182}" \
-			TRANSFER_SERVICE_TOKEN="$${TRANSFER_SERVICE_TOKEN:-local-dev-service-token}" \
 			TRANSFER_INTERNAL_ADDR="$${TRANSFER_INTERNAL_ADDR:-:8183}" \
+			TRANSFER_SIGNING_KEY_FILE="$${TRANSFER_SIGNING_KEY_FILE:-secrets/caller/transfer.pem}" \
+			TRANSFER_TRUST_DIR="$${TRANSFER_TRUST_DIR:-secrets/trust}" \
+			AUTH_SIGNING_KEY_FILE="$${AUTH_SIGNING_KEY_FILE:-secrets/jwt/auth.pem}" \
+			AUTH_PUBLIC_KEYS_DIR="$${AUTH_PUBLIC_KEYS_DIR:-secrets/jwt}" \
+			AUTH_REDIS_URL="$${AUTH_REDIS_URL:-redis://localhost:6379}" \
+			GATEWAY_AUTH_URL="$${GATEWAY_AUTH_URL:-http://localhost:8081}" \
+			GATEWAY_WALLET_URL="$${GATEWAY_WALLET_URL:-http://localhost:8182}" \
+			GATEWAY_TRANSFER_URL="$${GATEWAY_TRANSFER_URL:-http://localhost:8183}" \
+			GATEWAY_REDIS_URL="$${GATEWAY_REDIS_URL:-redis://localhost:6379}" \
+			GATEWAY_SIGNING_KEY_FILE="$${GATEWAY_SIGNING_KEY_FILE:-secrets/caller/gateway.pem}" \
 			./bin/$$s >>$(RUN_DIR)/$$s.log 2>&1 & \
 		echo $$! > $(RUN_DIR)/$$s.pid; \
 		echo "$$s started (log: $(RUN_DIR)/$$s.log)"; \
 	done
 	@echo "health: http://localhost:8080/healthz   metrics: http://localhost:9080/metrics"
-	@echo "wallet internal API: http://localhost:8182 (X-Echo-Service-Token required)"
-	@echo "transfer internal API: http://localhost:8183 (X-Echo-Service-Token required)"
+	@echo "public API: http://localhost:8080/v1 (sign in at /v1/auth/login)"
+	@echo "wallet internal API: http://localhost:8182 (signed caller required)"
+	@echo "transfer internal API: http://localhost:8183 (signed caller required)"
 
 ## Stop the services we started, then the stack. Data is kept.
 down:

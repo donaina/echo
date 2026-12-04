@@ -39,11 +39,18 @@ make reset   # destroy volumes, re-create, migrate, start
 | webhook | 8085 | 9085 |
 | recon | 8086 | 9086 |
 
-The wallet also serves its internal API on `:8182` and the transfer service on
-`:8183`, behind `WALLET_SERVICE_TOKEN` and `TRANSFER_SERVICE_TOKEN` respectively.
-`make up` defaults both to `local-dev-service-token`; neither has a default in the
-binary, and the ports are never published in production. The transfer service calls
-the wallet at `WALLET_URL` (default `http://localhost:8182`).
+The wallet serves its money API on `:8182` and the transfer service its saga API on
+`:8183`. Both accept only a signed caller assertion, verified against the public keys
+in `secrets/trust`; the gateway holds the only private key that signs a user's
+requests, and the transfer service signs its own wallet calls. Neither port is
+published in production. The transfer service calls the wallet at `WALLET_URL`
+(default `http://localhost:8182`), and the gateway proxies to auth on `:8081`.
+
+```bash
+make keys            # Ed25519 keys under secrets/: auth's token key, and a
+                     # caller key for the gateway and the transfer service
+make seed-operator   # the operator account the demo funds wallets with
+```
 
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local

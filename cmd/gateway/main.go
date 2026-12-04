@@ -5,13 +5,18 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/redis/go-redis/v9"
+
+	"github.com/donaina/echo/internal/gateway"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/telemetry"
 )
@@ -38,6 +43,25 @@ func run() error {
 		return err
 	}
 
+	authURL, err := parseURL(r, "GATEWAY_AUTH_URL")
+	if err != nil {
+		return err
+	}
+	walletURL, err := parseURL(r, "GATEWAY_WALLET_URL")
+	if err != nil {
+		return err
+	}
+	transferURL, err := parseURL(r, "GATEWAY_TRANSFER_URL")
+	if err != nil {
+		return err
+	}
+	jwksURL := r.String("GATEWAY_JWKS_URL", authURL.String()+"/auth/.well-known/jwks.json")
+	redisURL := r.Required("GATEWAY_REDIS_URL")
+	signingKey := r.Required("GATEWAY_SIGNING_KEY_FILE")
+	if err := r.Err(); err != nil {
+		return err
+	}
+
 	logger := logging.New(os.Stdout, logging.Options{
 		Service: "gateway",
 		Version: version,
@@ -49,6 +73,18 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	pair, err := keys.LoadPrivate(signingKey)
+	if err != nil {
+		return err
+	}
+
+	opts, err := redis.ParseURL(redisURL)
+	if err != nil {
+		return fmt.Errorf("GATEWAY_REDIS_URL: %w", err)
+	}
+	rdb := redis.NewClient(opts)
+	defer rdb.Close()
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
 		Service: "gateway",
@@ -66,16 +102,25 @@ func run() error {
 		}
 	}()
 
-	// The only public surface. Routes arrive in S4; until then it serves
-	// health, readiness and a 404 for everything else.
 	probes := httpserver.NewProbes(logger)
 	probes.Ready()
+
+	handler := gateway.New(gateway.Config{
+		Auth:     authURL,
+		Wallet:   walletURL,
+		Transfer: transferURL,
+		Verifier: gateway.NewVerifier(jwksURL, nil),
+		Limiter:  gateway.NewLimiter(rdb, logger),
+		Denylist: gateway.NewDenylist(rdb),
+		Signer:   caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
+		Logger:   logger,
+	})
 
 	srv := httpserver.New(httpserver.Options{
 		Service:         "gateway",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         http.NewServeMux(),
+		Handler:         handler,
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,
@@ -83,6 +128,20 @@ func run() error {
 		DrainDelay:      cfg.DrainDelay,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	})
-	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
+	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr,
+		"auth", authURL.String(), "wallet", walletURL.String(),
+		"transfer", transferURL.String(), "jwks", jwksURL)
 	return srv.Run(ctx)
+}
+
+func parseURL(r *config.Reader, key string) (*url.URL, error) {
+	raw := r.Required(key)
+	if raw == "" {
+		return nil, fmt.Errorf("%s is required", key)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("%s must be an absolute URL, got %q", key, raw)
+	}
+	return u, nil
 }

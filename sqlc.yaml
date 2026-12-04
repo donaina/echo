@@ -19,3 +19,13 @@ sql:
         out: "internal/transfer/transferdb"
         sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
+
+  - engine: "postgresql"
+    schema: "db/auth/migrations"
+    queries: "db/auth/queries"
+    gen:
+      go:
+        package: "authdb"
+        out: "internal/auth/authdb"
+        sql_package: "pgx/v5"
+        emit_pointers_for_null_types: true

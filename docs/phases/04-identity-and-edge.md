@@ -38,6 +38,26 @@ wallet service may decide whether that token may touch that account.
 
 ## What you build
 
+### As built: the decisions this document left open
+
+- **Two roles, not a role engine.** `users.role` is `customer` or `operator`. The
+  operator is seeded by `make seed-operator` (or `auth -seed-operator`), because the
+  demo needs someone who may fund a wallet.
+- **A customer carries only `transfer:create`.** The document said a customer carries
+  `wallet:read`, but it also defines `wallet:read` as "read any wallet". Both cannot
+  be true. Cross-wallet reads are the operator's; a customer's read is authorised by
+  ownership in the wallet, against the account row.
+- **The caller assertion lives 30 seconds** and is verified against a trust directory
+  of public keys. The transfer service re-signs as itself, carrying the user's `sub`
+  and only `wallet:internal`.
+- **The revocation denylist is consulted at the gateway only.** A callee trusts a
+  signed assertion that expires long before the access token does.
+- **`POST /wallets` exists.** The exit criterion needs a wallet to move money in, and
+  no earlier stage creates one. It opens a wallet owned by the caller, in a currency
+  the platform can settle.
+- **No breached-password list.** The policy is length (12+) because there is no
+  offline dataset in the repository; that remains a gap for the pilot.
+
 ### The auth service
 
 ```sql

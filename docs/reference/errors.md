@@ -63,6 +63,7 @@ A `5xx` never includes `meta` with internal state. A `4xx` may.
 | `unauthenticated` | 401 | Rejection | No or invalid credential |
 | `token_expired` | 401 | Rejection | Access token past `exp`, refresh may work |
 | `forbidden` | 403 | Rejection | Authenticated but not permitted |
+| `not_found` | 404 | Rejection | No such route |
 | `account_not_found` | 404 | Rejection | Account id unknown to the caller |
 | `transaction_not_found` | 404 | Rejection | Transaction id unknown |
 | `transfer_not_found` | 404 | Rejection | Transfer id unknown |

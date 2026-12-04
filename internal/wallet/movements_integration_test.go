@@ -31,8 +31,8 @@ func TestConcurrentWithdrawalsDoNotOverdraw(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < attempts; i++ {
 		wg.Go(func() {
-			_, err := s.Withdraw(context.Background(), alice.ID, 1, "NGN", "",
-				"withdraw-"+ulid.Make().String(), "test", "corr-overdraw")
+			_, err := s.Withdraw(context.Background(), asOwner(alice), alice.ID, 1, "NGN", "",
+				"withdraw-"+ulid.Make().String(), "corr-overdraw")
 			results <- err
 		})
 	}
@@ -75,11 +75,11 @@ func TestOppositeTransfersDoNotDeadlock(t *testing.T) {
 		errs := make(chan error, 2)
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			_, err := s.InternalTransfer(context.Background(), alice.ID, bob.ID, 1, "NGN", "", "test", "corr-ab")
+			_, err := s.InternalTransfer(context.Background(), asOwner(alice), alice.ID, bob.ID, 1, "NGN", "", "corr-ab")
 			errs <- err
 		})
 		wg.Go(func() {
-			_, err := s.InternalTransfer(context.Background(), bob.ID, alice.ID, 1, "NGN", "", "test", "corr-ba")
+			_, err := s.InternalTransfer(context.Background(), asOwner(bob), bob.ID, alice.ID, 1, "NGN", "", "corr-ba")
 			errs <- err
 		})
 		wg.Wait()
@@ -151,10 +151,10 @@ func TestFrozenWalletCannotBeDebitedButCanBeCredited(t *testing.T) {
 		t.Fatalf("freeze: %v", err)
 	}
 
-	if _, err := s.Withdraw(context.Background(), alice.ID, 100, "NGN", "", "ref", "test", "corr"); !hasCode(err, apperr.AccountFrozen) {
+	if _, err := s.Withdraw(context.Background(), asOwner(alice), alice.ID, 100, "NGN", "", "ref", "corr"); !hasCode(err, apperr.AccountFrozen) {
 		t.Fatalf("withdraw from frozen = %v, want account_frozen", err)
 	}
-	if _, err := s.Fund(context.Background(), alice.ID, 100, "NGN", "", "ref", "test", "corr"); err != nil {
+	if _, err := s.Fund(context.Background(), operator(), alice.ID, 100, "NGN", "", "ref", "corr"); err != nil {
 		t.Fatalf("credit to frozen account: %v", err)
 	}
 	if got := balance(t, s, alice.ID); got != 1_100 {

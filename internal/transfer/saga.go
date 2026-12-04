@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"time"
+
+	"github.com/donaina/echo/internal/platform/caller"
 )
 
 // The states a saga moves through. Only completed and failed are terminal.
@@ -210,6 +212,13 @@ func (o *Orchestrator) RunOnce(ctx context.Context) (int, error) {
 
 func (o *Orchestrator) step(ctx context.Context, s Saga) {
 	log := o.logger.With("transfer", s.ID, "state", s.State)
+	// Every wallet call is made as the transfer service, acting for the user
+	// who opened the saga. The wallet checks that subject against the
+	// account's owner.
+	ctx = caller.WithIdentity(ctx, caller.Identity{
+		Subject: s.CreatedBy,
+		Scopes:  []string{"wallet:internal"},
+	})
 	switch s.State {
 	case StateReceived:
 		o.reserve(ctx, log, s)

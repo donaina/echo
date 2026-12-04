@@ -114,7 +114,8 @@ func (s *Store) PostTransaction(ctx context.Context, t ledger.Transaction) error
 // Reverse posts the equal-and-opposite transaction for originalID and marks
 // the original reversed, in one database transaction. Reversing twice is a
 // conflict, not a second reversal.
-func (s *Store) Reverse(ctx context.Context, originalID, by, correlationID, reason string, at time.Time) (ledger.Transaction, error) {
+func (s *Store) Reverse(ctx context.Context, actor Actor, originalID, correlationID, reason string, at time.Time) (ledger.Transaction, error) {
+	by := actor.CreatedBy()
 	if by == "" || correlationID == "" {
 		return ledger.Transaction{}, apperr.New(apperr.ValidationFailed,
 			"reversing a transaction needs an author and a correlation id")
@@ -149,7 +150,11 @@ func (s *Store) Reverse(ctx context.Context, originalID, by, correlationID, reas
 		}
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
-			if _, err := q.LockAccount(ctx, id); err != nil {
+			acc, err := q.LockAccount(ctx, id)
+			if err != nil {
+				return err
+			}
+			if err := Authorize(actor, accountFromRow(acc), NeedInternal); err != nil {
 				return err
 			}
 		}
