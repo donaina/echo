@@ -328,6 +328,12 @@ func (s *Service) Introspect(ctx context.Context, accessToken string) (Introspec
 	}, nil
 }
 
+// User answers "who is this?", for the services that need an address and own
+// no copy of it.
+func (s *Service) User(ctx context.Context, id string) (User, error) {
+	return s.store.User(ctx, id)
+}
+
 // IntrospectResult is the answer to "is this token live?".
 type IntrospectResult struct {
 	Active    bool

@@ -99,10 +99,22 @@ up: infra build migrate
 			TRANSFER_TRUST_DIR="$${TRANSFER_TRUST_DIR:-secrets/trust}" \
 			AUTH_SIGNING_KEY_FILE="$${AUTH_SIGNING_KEY_FILE:-secrets/jwt/auth.pem}" \
 			AUTH_PUBLIC_KEYS_DIR="$${AUTH_PUBLIC_KEYS_DIR:-secrets/jwt}" \
+			AUTH_TRUST_DIR="$${AUTH_TRUST_DIR:-secrets/trust}" \
 			AUTH_REDIS_URL="$${AUTH_REDIS_URL:-redis://localhost:6379}" \
+			NATS_URL="$${NATS_URL:-nats://localhost:4222}" \
+			AUTH_URL="$${AUTH_URL:-http://localhost:8081}" \
+			NOTIFICATION_SIGNING_KEY_FILE="$${NOTIFICATION_SIGNING_KEY_FILE:-secrets/caller/notification.pem}" \
+			NOTIFICATION_TRUST_DIR="$${NOTIFICATION_TRUST_DIR:-secrets/trust}" \
+			NOTIFICATION_PROVIDER="$${NOTIFICATION_PROVIDER:-file}" \
+			NOTIFICATION_MESSAGE_DIR="$${NOTIFICATION_MESSAGE_DIR:-.run/mail}" \
+			WEBHOOK_SECRET_KEY="$$(cat secrets/webhook.key 2>/dev/null || (mkdir -p secrets && openssl rand -hex 32 > secrets/webhook.key && cat secrets/webhook.key))" \
+			WEBHOOK_TRUST_DIR="$${WEBHOOK_TRUST_DIR:-secrets/trust}" \
+			WEBHOOK_ALLOW_PRIVATE_HOSTS="$${WEBHOOK_ALLOW_PRIVATE_HOSTS:-127.0.0.1}" \
 			GATEWAY_AUTH_URL="$${GATEWAY_AUTH_URL:-http://localhost:8081}" \
 			GATEWAY_WALLET_URL="$${GATEWAY_WALLET_URL:-http://localhost:8182}" \
 			GATEWAY_TRANSFER_URL="$${GATEWAY_TRANSFER_URL:-http://localhost:8183}" \
+			GATEWAY_NOTIFICATION_URL="$${GATEWAY_NOTIFICATION_URL:-http://localhost:8084}" \
+			GATEWAY_WEBHOOK_URL="$${GATEWAY_WEBHOOK_URL:-http://localhost:8085}" \
 			GATEWAY_REDIS_URL="$${GATEWAY_REDIS_URL:-redis://localhost:6379}" \
 			GATEWAY_SIGNING_KEY_FILE="$${GATEWAY_SIGNING_KEY_FILE:-secrets/caller/gateway.pem}" \
 			./bin/$$s >>$(RUN_DIR)/$$s.log 2>&1 & \

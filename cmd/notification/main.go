@@ -5,16 +5,20 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	notificationmigrations "github.com/donaina/echo/db/notification"
+	"github.com/donaina/echo/internal/notification"
+	"github.com/donaina/echo/internal/notification/authclient"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
+	"github.com/donaina/echo/internal/platform/natsx"
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
 )
@@ -70,10 +74,81 @@ func run() error {
 		return nil
 	}
 
-	// A service refuses to serve a database older than the code it ships with.
 	if err := migrate.EnsureCurrent(ctx, pool, notificationmigrations.Migrations); err != nil {
 		return err
 	}
+
+	// Templates are proved at startup: a missing parameter is a failure here,
+	// never a half-rendered message to a customer.
+	if err := notification.Load(); err != nil {
+		return err
+	}
+
+	natcURL := r.Required("NATS_URL")
+	authURL := r.Required("AUTH_URL")
+	signingKey := r.Required("NOTIFICATION_SIGNING_KEY_FILE")
+	trustDir := r.Required("NOTIFICATION_TRUST_DIR")
+	providerName := r.String("NOTIFICATION_PROVIDER", "file")
+	messageDir := r.String("NOTIFICATION_MESSAGE_DIR", ".run/mail")
+	smtpAddr := r.String("NOTIFICATION_SMTP_ADDR", "localhost:1025")
+	smtpFrom := r.String("NOTIFICATION_SMTP_FROM", "Echo <no-reply@echo.local>")
+	smtpUser := r.String("NOTIFICATION_SMTP_USER", "")
+	smtpPassword := r.String("NOTIFICATION_SMTP_PASSWORD", "")
+	if err := r.Err(); err != nil {
+		return err
+	}
+
+	var provider notification.Provider
+	switch providerName {
+	case "file":
+		provider, err = notification.NewFileProvider(messageDir, logger)
+		if err != nil {
+			return err
+		}
+	case "smtp":
+		provider = notification.NewSMTPProvider(smtpAddr, smtpFrom, smtpUser, smtpPassword)
+	default:
+		return fmt.Errorf("NOTIFICATION_PROVIDER must be file or smtp, got %q", providerName)
+	}
+
+	pair, err := keys.LoadPrivate(signingKey)
+	if err != nil {
+		return err
+	}
+	signer := caller.NewSigner("notification", pair.Private, caller.DefaultTTL)
+	trusted, err := keys.LoadPublicDir(trustDir)
+	if err != nil {
+		return err
+	}
+	verifier := caller.NewVerifier(trusted)
+
+	users, err := authclient.New(authURL, signer)
+	if err != nil {
+		return err
+	}
+
+	store := notification.NewStore(pool)
+	handler := notification.NewHandler(store, logger)
+	worker := notification.NewWorker(store, provider, users, logger)
+	go worker.Run(ctx)
+
+	nc, js, err := natsx.Connect(ctx, natcURL, "notification")
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+
+	consumer := natsx.Consumer{
+		Stream:  "PAYMENTS_TRANSFER",
+		Durable: notification.ConsumerName,
+		Filter:  "payments.transfer.>",
+		Logger:  logger,
+	}
+	go func() {
+		if err := consumer.Subscribe(ctx, js, handler.Handle); err != nil && ctx.Err() == nil {
+			logger.Error("consumer stopped", "err", err)
+		}
+	}()
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
 		Service: "notification",
@@ -93,13 +168,14 @@ func run() error {
 
 	probes := httpserver.NewProbes(logger)
 	probes.Add("postgres", postgres.Ready(pool))
+	probes.Add("nats", natsx.Healthy(nc))
 	probes.Ready()
 
 	srv := httpserver.New(httpserver.Options{
 		Service:         "notification",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         http.NewServeMux(),
+		Handler:         notification.NewHTTPHandler(store, verifier),
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,
@@ -107,6 +183,7 @@ func run() error {
 		DrainDelay:      cfg.DrainDelay,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	})
-	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
+	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr,
+		"provider", provider.Name())
 	return srv.Run(ctx)
 }

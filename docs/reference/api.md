@@ -260,6 +260,27 @@ Saga states reported by `GET /transfers/{id}` today:
 debit that may have been applied remotely. The client-facing names (`sent`, `unknown`,
 `reversed`) arrive with the gateway's mapping in Stage 4.
 
+### Notifications (`/v1/notifications`)
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/` | bearer | The caller's own message history |
+
+### Webhooks (`/v1/webhooks`)
+
+**Built.** Subscriptions are created by an operator this stage; self-service
+partner onboarding is Stage 9. The signing secret is returned once, at creation.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/subscriptions` | operator (`command:execute`) | Create a subscription; returns the secret once |
+| GET | `/subscriptions` | bearer | List the caller's subscriptions |
+| POST | `/subscriptions/{id}/disable` | operator | Stop deliveries, with a reason |
+| POST | `/subscriptions/{id}/replay` | operator | Re-queue deliveries in a time range, audited |
+
+A refused URL — private, link-local, metadata, or not http(s) — is a `400`. Delivery
+signatures are `Webhook-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`.
+
 ### Disputes and statements (`/v1/commands`)
 
 | Method | Path | Auth | Purpose |

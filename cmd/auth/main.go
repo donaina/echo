@@ -11,8 +11,10 @@ import (
 
 	authmigrations "github.com/donaina/echo/db/auth"
 	"github.com/donaina/echo/internal/auth"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
 	"github.com/donaina/echo/internal/platform/postgres"
@@ -80,6 +82,7 @@ func run() error {
 	// serving: a migration run needs the database and nothing else.
 	signingKey := r.Required("AUTH_SIGNING_KEY_FILE")
 	publishedDir := r.String("AUTH_PUBLIC_KEYS_DIR", "")
+	trustDir := r.String("AUTH_TRUST_DIR", "")
 	redisURL := r.Required("AUTH_REDIS_URL")
 	var operatorEmail, operatorPassword string
 	if *seedOperator {
@@ -93,6 +96,15 @@ func run() error {
 	keyset, err := auth.LoadKeyset(signingKey, publishedDir)
 	if err != nil {
 		return err
+	}
+
+	var verifier *caller.Verifier
+	if trustDir != "" {
+		trusted, err := keys.LoadPublicDir(trustDir)
+		if err != nil {
+			return err
+		}
+		verifier = caller.NewVerifier(trusted)
 	}
 
 	opts, err := redis.ParseURL(redisURL)
@@ -137,7 +149,7 @@ func run() error {
 		Service:         "auth",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         auth.NewHandler(svc),
+		Handler:         auth.NewHandler(svc, verifier),
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,

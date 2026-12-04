@@ -13,6 +13,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	apperr "github.com/donaina/echo/internal/platform/errors"
+	"github.com/donaina/echo/internal/platform/events"
 	"github.com/donaina/echo/internal/transfer/transferdb"
 )
 
@@ -205,30 +206,19 @@ func sagaFromRow(row transferdb.TransferSaga) (Saga, error) {
 
 // envelope is the event the outbox will publish: the S5 envelope, written now
 // so publishing later is a relay, not a redesign.
+// envelope builds the event through the one constructor every service uses,
+// so the shape cannot drift.
 func envelope(s Saga, e Event) (payload, headers []byte, err error) {
-	eventID := ulid.Make().String()
-	envelope := map[string]any{
-		"event_id":       eventID,
-		"type":           e.Type,
-		"occurred_at":    time.Now().UTC().Format(time.RFC3339Nano),
-		"tenant_id":      s.TenantID,
-		"correlation_id": s.CorrelationID,
-		"causation_id":   s.ID,
-		"partition_key":  s.Request.FromAccount,
-		"schema_ref":     "payments." + e.Type + ".v1",
-		"data":           e.Data,
-	}
-	payload, err = json.Marshal(envelope)
-	if err != nil {
-		return nil, nil, err
-	}
-	headers, err = json.Marshal(map[string]string{
-		"correlation_id": s.CorrelationID,
-		"causation_id":   s.ID,
-		"schema_ref":     "payments." + e.Type + ".v1",
+	env, err := events.New(events.Fact{
+		Type:          e.Type,
+		TenantID:      s.TenantID,
+		CorrelationID: s.CorrelationID,
+		CausationID:   s.ID,
+		PartitionKey:  s.Request.FromAccount,
+		Data:          e.Data,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return payload, headers, nil
+	return env.Marshal()
 }

@@ -9,6 +9,20 @@ may rely on.
 
 ---
 
+## As built (Stage 5)
+
+One constructor, `internal/platform/events.New`, builds every envelope; a service
+cannot hand-build one. The transfer service writes it to its own `outbox` table in
+the same transaction as the saga's terminal state, and `internal/platform/outbox`
+publishes it to JetStream with the **event id as the message id**, so a republication
+after a crash is dropped by the stream's duplicate window.
+
+Consumers run through `internal/platform/natsx`: durable, explicit acknowledgement,
+`MaxDeliver` of five, and a wait per attempt. An event that cannot be processed is
+republished to `payments.dlq.<domain>.<consumer>` and terminated; a service records
+processed events in its own `inbox(consumer_name, event_id)` table in the same
+transaction as the effect.
+
 ## Delivery guarantees
 
 **At-least-once.** Every event that is committed to the outbox is published at least

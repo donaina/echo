@@ -29,3 +29,23 @@ sql:
         out: "internal/auth/authdb"
         sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
+
+  - engine: "postgresql"
+    schema: "db/notification/migrations"
+    queries: "db/notification/queries"
+    gen:
+      go:
+        package: "notificationdb"
+        out: "internal/notification/notificationdb"
+        sql_package: "pgx/v5"
+        emit_pointers_for_null_types: true
+
+  - engine: "postgresql"
+    schema: "db/webhook/migrations"
+    queries: "db/webhook/queries"
+    gen:
+      go:
+        package: "webhookdb"
+        out: "internal/webhook/webhookdb"
+        sql_package: "pgx/v5"
+        emit_pointers_for_null_types: true

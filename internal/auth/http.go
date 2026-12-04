@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/donaina/echo/internal/platform/caller"
 	apperr "github.com/donaina/echo/internal/platform/errors"
 )
 
@@ -18,7 +19,7 @@ import (
 const CookieName = "echo_refresh"
 
 // NewHandler returns the auth service's HTTP face.
-func NewHandler(svc *Service) http.Handler {
+func NewHandler(svc *Service, verifier *caller.Verifier) http.Handler {
 	h := &handler{svc: svc}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/register", h.register)
@@ -27,6 +28,11 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.HandleFunc("GET /auth/.well-known/jwks.json", h.jwks)
 	mux.HandleFunc("POST /auth/introspect", h.introspect)
+	// Service-to-service only: another service asking who a user is owns no
+	// copy of the user, and this is how it reads one (Article IX).
+	if verifier != nil {
+		mux.Handle("GET /auth/users/{id}", verifier.Middleware(http.HandlerFunc(h.user)))
+	}
 	return mux
 }
 
@@ -138,6 +144,15 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	clearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) user(w http.ResponseWriter, r *http.Request) {
+	user, err := h.svc.User(r.Context(), r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, apperr.New(apperr.AccountNotFound, "no such user"))
+		return
+	}
+	writeJSON(w, http.StatusOK, userBody{ID: user.ID, Email: user.Email, Role: string(user.Role)})
 }
 
 func (h *handler) jwks(w http.ResponseWriter, _ *http.Request) {

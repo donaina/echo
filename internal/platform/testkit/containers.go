@@ -43,10 +43,33 @@ func PostgresContainer(t *testing.T) (*postgres.PostgresContainer, string) {
 	return c, dsn
 }
 
-// NATS starts a JetStream-enabled NATS and returns its URL.
+// NATS starts a JetStream-enabled NATS and returns its URL. It waits for the
+// server's ready line: the port opens before JetStream is usable.
 func NATS(t *testing.T) string {
 	t.Helper()
-	return start(t, "nats:2.11-alpine", "4222/tcp", []string{"-js"}, "nats://")
+	ctx := context.Background()
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "nats:2.11",
+			ExposedPorts: []string{"4222/tcp"},
+			Cmd:          []string{"-js"},
+			WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
+		},
+		Started: true,
+	})
+	if err != nil {
+		t.Fatalf("start nats: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
+	host, err := c.Host(ctx)
+	if err != nil {
+		t.Fatalf("nats host: %v", err)
+	}
+	mapped, err := c.MappedPort(ctx, "4222")
+	if err != nil {
+		t.Fatalf("nats port: %v", err)
+	}
+	return "nats://" + host + ":" + mapped.Port()
 }
 
 // Redis starts Redis and returns its URL.
