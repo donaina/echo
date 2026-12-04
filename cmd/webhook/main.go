@@ -5,18 +5,23 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	webhookmigrations "github.com/donaina/echo/db/webhook"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
+	"github.com/donaina/echo/internal/platform/natsx"
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
+	"github.com/donaina/echo/internal/webhook"
 )
 
 // version is stamped at build time:
@@ -70,10 +75,52 @@ func run() error {
 		return nil
 	}
 
-	// A service refuses to serve a database older than the code it ships with.
 	if err := migrate.EnsureCurrent(ctx, pool, webhookmigrations.Migrations); err != nil {
 		return err
 	}
+
+	natcURL := r.Required("NATS_URL")
+	secretKey := r.Required("WEBHOOK_SECRET_KEY")
+	trustDir := r.Required("WEBHOOK_TRUST_DIR")
+	allowPrivate := r.String("WEBHOOK_ALLOW_PRIVATE_HOSTS", "")
+	if err := r.Err(); err != nil {
+		return err
+	}
+
+	cipher, err := webhook.NewCipher(secretKey)
+	if err != nil {
+		return err
+	}
+	guard := webhook.NewGuard(strings.Split(allowPrivate, ","))
+	trusted, err := keys.LoadPublicDir(trustDir)
+	if err != nil {
+		return err
+	}
+	verifier := caller.NewVerifier(trusted)
+
+	store := webhook.NewStore(pool)
+	service := webhook.NewService(store, cipher, guard)
+	consumerHandler := webhook.NewConsumerHandler(store, logger)
+	worker := webhook.NewWorker(store, cipher, guard.Client(10*time.Second), logger)
+	go worker.Run(ctx)
+
+	nc, js, err := natsx.Connect(ctx, natcURL, "webhook")
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+
+	consumer := natsx.Consumer{
+		Stream:  "PAYMENTS_TRANSFER",
+		Durable: webhook.ConsumerName,
+		Filter:  "payments.transfer.>",
+		Logger:  logger,
+	}
+	go func() {
+		if err := consumer.Subscribe(ctx, js, consumerHandler.Handle); err != nil && ctx.Err() == nil {
+			logger.Error("consumer stopped", "err", err)
+		}
+	}()
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
 		Service: "webhook",
@@ -93,13 +140,14 @@ func run() error {
 
 	probes := httpserver.NewProbes(logger)
 	probes.Add("postgres", postgres.Ready(pool))
+	probes.Add("nats", natsx.Healthy(nc))
 	probes.Ready()
 
 	srv := httpserver.New(httpserver.Options{
 		Service:         "webhook",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         http.NewServeMux(),
+		Handler:         webhook.NewHandler(service, verifier),
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,

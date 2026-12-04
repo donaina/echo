@@ -18,6 +18,8 @@ import (
 	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
+	"github.com/donaina/echo/internal/platform/natsx"
+	"github.com/donaina/echo/internal/platform/outbox"
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
 	"github.com/donaina/echo/internal/transfer"
@@ -83,6 +85,7 @@ func run() error {
 	// it acts for. It trusts the gateway, and nobody else, for its own API.
 	signingKey := r.Required("TRANSFER_SIGNING_KEY_FILE")
 	trustDir := r.Required("TRANSFER_TRUST_DIR")
+	natcURL := r.Required("NATS_URL")
 	walletURL := r.Required("WALLET_URL")
 	internalAddr := r.String("TRANSFER_INTERNAL_ADDR", ":8183")
 	if err := r.Err(); err != nil {
@@ -121,9 +124,21 @@ func run() error {
 		}
 	}()
 
+	nc, js, err := natsx.Connect(ctx, natcURL, "transfer")
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+
 	probes := httpserver.NewProbes(logger)
 	probes.Add("postgres", postgres.Ready(pool))
+	probes.Add("nats", natsx.Healthy(nc))
 	probes.Ready()
+
+	// Article VI: the saga writes its terminal event; this relay is the only
+	// thing that publishes it.
+	relay := outbox.NewRelay(pool, js, logger, "transfer")
+	go relay.Run(ctx)
 
 	store := transfer.NewStore(pool)
 	orchestrator := transfer.NewOrchestrator(store, wallet, transfer.NewStubDestination(), logger)

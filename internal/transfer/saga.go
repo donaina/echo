@@ -325,6 +325,7 @@ func (o *Orchestrator) complete(ctx context.Context, log *slog.Logger, s Saga, f
 		Type: "transfer.completed",
 		Data: map[string]any{
 			"transfer_id":  s.ID,
+			"user_id":      s.CreatedBy,
 			"from_account": s.Request.FromAccount,
 			"destination":  s.Request.Destination,
 			"amount_minor": s.Request.AmountMinor,
@@ -346,6 +347,7 @@ func (o *Orchestrator) fail(ctx context.Context, log *slog.Logger, s Saga, from,
 		Type: "transfer.failed",
 		Data: map[string]any{
 			"transfer_id":    s.ID,
+			"user_id":        s.CreatedBy,
 			"from_account":   s.Request.FromAccount,
 			"destination":    s.Request.Destination,
 			"amount_minor":   s.Request.AmountMinor,

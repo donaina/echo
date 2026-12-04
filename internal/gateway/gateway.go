@@ -29,9 +29,11 @@ type SessionDenylist interface {
 
 // Config wires the gateway.
 type Config struct {
-	Auth     *url.URL
-	Wallet   *url.URL
-	Transfer *url.URL
+	Auth         *url.URL
+	Wallet       *url.URL
+	Transfer     *url.URL
+	Notification *url.URL
+	Webhook      *url.URL
 
 	Verifier *Verifier
 	Limiter  *Limiter
@@ -88,6 +90,11 @@ func New(cfg Config) *Gateway {
 	g.authed("POST /v1/transfers/internal", cfg.Wallet, "/transfers/internal", "transfer:create", []string{"transfer:create"})
 	g.authed("POST /v1/transfers", cfg.Transfer, "/transfers", "transfer:create", []string{"transfer:create"})
 	g.authed("GET /v1/transfers/{id}", cfg.Transfer, "/transfers/{id}", "transfer:read", nil)
+	g.authed("GET /v1/notifications", cfg.Notification, "/notifications", "wallet:read", nil)
+	g.authed("POST /v1/webhooks/subscriptions", cfg.Webhook, "/webhooks/subscriptions", "default", []string{"command:execute"})
+	g.authed("GET /v1/webhooks/subscriptions", cfg.Webhook, "/webhooks/subscriptions", "default", nil)
+	g.authed("POST /v1/webhooks/subscriptions/{id}/replay", cfg.Webhook, "/webhooks/subscriptions/{id}/replay", "default", []string{"command:execute"})
+	g.authed("POST /v1/webhooks/subscriptions/{id}/disable", cfg.Webhook, "/webhooks/subscriptions/{id}/disable", "default", []string{"command:execute"})
 
 	// Everything else is not part of the API.
 	g.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

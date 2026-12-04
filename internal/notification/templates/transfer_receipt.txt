@@ -1,0 +1,12 @@
+Hello,
+
+We paid {{.Amount}} for you.
+
+  Reference:   {{.Reference}}
+  Paid to:     {{.Destination}}
+  Transfer id: {{.TransferID}}
+
+You do not need to do anything. If you did not make this transfer, contact us
+immediately and quote the transfer id above.
+
+Echo

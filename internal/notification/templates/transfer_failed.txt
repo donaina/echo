@@ -1,0 +1,12 @@
+Hello,
+
+Your transfer of {{.Amount}} did not go through. No money left your wallet.
+
+  Reference:   {{.Reference}}
+  Payee:       {{.Destination}}
+  Reason:      {{.Reason}}
+  Transfer id: {{.TransferID}}
+
+You can try again from the app.
+
+Echo

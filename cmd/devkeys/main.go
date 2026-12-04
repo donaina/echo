@@ -28,9 +28,15 @@ func main() {
 		{filepath.Join(*dir, "jwt", "auth.pem"), false},
 		{filepath.Join(*dir, "caller", "gateway.pem"), true},
 		{filepath.Join(*dir, "caller", "transfer.pem"), true},
+		{filepath.Join(*dir, "caller", "notification.pem"), true},
 	}
 	for _, p := range plan {
-		pair, err := keys.Generate(p.path)
+		// An existing private key is kept: rotating dev keys would invalidate
+		// every token and caller assertion already issued.
+		pair, err := keys.LoadPrivate(p.path)
+		if err != nil {
+			pair, err = keys.Generate(p.path)
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "devkeys:", err)
 			os.Exit(1)

@@ -36,7 +36,28 @@ partner's endpoint being down, and the event arriving before the partner has fin
 processing the previous one. Each has a standard answer, and none of them is optional
 in a system that moves money.
 
-## What you build
+## As built: the decisions this document left open
+
+- **One envelope constructor.** `internal/platform/events.New` is the only way an
+  event is built; services pass a fact, not a document. The transfer service's outbox
+  writes go through it.
+- **Dead letters are a republished copy plus `Term`.** JetStream has no built-in DLQ
+  subject; the consumer republishes to `payments.dlq.<domain>.<consumer>` once the
+  delivery limit is reached, then terminates the original.
+- **The notification service resolves the recipient over the wire.** The event carries
+  a user id and no address; the service asks auth (signed, `GET /auth/users/{id}`),
+  so it owns no copy of a user and the ledger event carries no PII.
+- **The development mail provider writes files, not log lines.** A log line with an
+  address is a PII leak; `.run/mail/` is where a developer reads the message.
+- **Webhook secrets are encrypted with a configured key.** AES-GCM with a key from
+  `WEBHOOK_SECRET_KEY`; a KMS data key is the production replacement, and the schema
+  does not change.
+- **SSRF defence is resolve-and-pin at connect time**, with `WEBHOOK_ALLOW_PRIVATE_HOSTS`
+  for a local receiver during development. It is empty in production.
+- **Subscriptions are operator-created.** Partner self-service is Stage 9.
+- **Only the transfer service publishes today.** A wallet or identity outbox and their
+  identity events are not needed for this stage's exit criterion; the streams for
+  them exist so they can be added without a migration.
 
 ### The relay
 

@@ -48,9 +48,16 @@ published in production. The transfer service calls the wallet at `WALLET_URL`
 
 ```bash
 make keys            # Ed25519 keys under secrets/: auth's token key, and a
-                     # caller key for the gateway and the transfer service
+                     # caller key for the gateway, transfer and notification
 make seed-operator   # the operator account the demo funds wallets with
 ```
+
+The notification service sends mail through a provider chosen by
+`NOTIFICATION_PROVIDER`: `file` (the default, writing messages to
+`NOTIFICATION_MESSAGE_DIR`) or `smtp` (Mailpit on `NOTIFICATION_SMTP_ADDR`). The
+webhook service encrypts signing secrets with `WEBHOOK_SECRET_KEY`; `make up` creates
+`secrets/webhook.key` on first run. `WEBHOOK_ALLOW_PRIVATE_HOSTS=127.0.0.1` exists so
+the demo can deliver to a local receiver and is empty in production.
 
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local

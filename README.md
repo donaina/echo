@@ -8,17 +8,14 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 `dev-marker/payments` teaching codebase, but every decision here is made again and
 written down.
 
-> **Status: Stages 0–4.** The specification is in `docs/` and the code is catching up:
-> the ledger, fund, withdraw and internal transfers, idempotency, holds, the transfer
-> saga, and now identity and the public edge — registration, login, rotating refresh
-> tokens, token verification and rate limits at the gateway, and authorisation decided
-> in the wallet. Terminal events are written to the outbox; the relay that publishes
-> them is Stage 5.
+> **Status: Stages 0–5.** The ledger, money movement, idempotency, holds, the transfer
+> saga, identity and the public edge, and now distribution: the outbox relay publishes
+> to NATS JetStream, the notification service emails a receipt, and a partner's
+> endpoint receives a signed webhook — each exactly once per event.
 >
 > **Everything is reached through the gateway on 8080.** The wallet and transfer
-> services listen on internal ports and accept only a signed caller assertion; the
-> shared service token of Stage 2 is gone. The transfer destination is a stub until
-> Stages 7 and 8.
+> services listen on internal ports and accept only a signed caller assertion. The
+> transfer destination is a stub until Stages 7 and 8.
 
 ---
 

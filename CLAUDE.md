@@ -13,7 +13,7 @@ Echo is a payments platform built one stage at a time. The documentation in `doc
 
 Read the constitution before changing anything that touches money.
 
-**Current state: Stages 0–4.** Seven services with the shared `internal/platform` package; the ledger, holds, idempotency and the transfer saga; and identity and the public edge — auth with EdDSA tokens and rotating refresh tokens, the gateway verifying them and applying rate limits, and authorisation decided in the wallet from a signed caller assertion. Terminal events are written to the outbox; publishing them is Stage 5.
+**Current state: Stages 0–5.** Every service, the shared `internal/platform` package, the ledger and money movement, identity and the edge, and distribution: the outbox relay publishes to NATS JetStream, notification emails receipts, and webhooks deliver signed events to partners. Each event reaches each consumer once.
 
 ## Commands
 
@@ -88,6 +88,8 @@ These are the constitution's articles where they affect daily work:
 - **Money writes**: a balance-checked movement goes through `withAccountLocks`; it is the only path that takes `FOR UPDATE`, and it locks in sorted order. Do not add another writer of entries that bypasses it.
 - **Idempotency**: every HTTP money write is wrapped in `internal/platform/idempotency` and requires `Idempotency-Key`; holds, captures and reversals are idempotent by their own identity instead. A new money route without one of the two is a bug.
 - **Sagas**: the transfer service owns lifecycle state and no balance. Every step is safe to repeat, and a timeout from the remote destination is `Unknown` — never compensate it.
+- **Events**: build every envelope with `internal/platform/events.New`; write it to the service's own `outbox` in the same transaction as the fact; publish only through `internal/platform/outbox`. Never publish to NATS from a request path. Consumers dedupe on `event_id` in their own `inbox` table, in the same transaction as the effect.
+- **Webhooks**: the partner gets the envelope verbatim, signed `t=...,v1=...`; a private or untrusted destination is refused at subscribe time and again at connect time. Secrets are encrypted at rest and returned once.
 - **Identity**: the gateway verifies access tokens against auth's JWKS and signs a 30-second caller assertion (`internal/platform/caller`); a service verifies it against `secrets/trust`-style public keys and decides ownership itself. Never trust `X-Echo-Caller` from a client, and never make an authorisation decision at the gateway that needs an account row — the wallet does that, under its lock.
 - **Scopes**: `wallet:read` means "read any wallet" and belongs to operators; a customer's access to their own wallet is ownership, not a scope. `wallet:internal` is the transfer service's, and the wallet still checks the subject against the account's owner.
 - **Tests**: integration tests carry `//go:build integration` and use `internal/platform/testkit` for containers. Tests build state through the ledger; they never insert entries directly.
@@ -102,7 +104,7 @@ These are the constitution's articles where they affect daily work:
 
 ## Local stack
 
-`make up` provides PostgreSQL 17 on 5432 (one database and role per service), NATS with JetStream on 4222 (monitoring 8222), and Redis on 6379. Service ports are HTTP/metrics: gateway 8080/9080, auth 8081/9081, wallet 8082/9082, transfer 8083/9083, notification 8084/9084, webhook 8085/9085, recon 8086/9086. Only the gateway (8080) is public; its `/v1` routes are the API. Behind it, the wallet's money API is on 8182 and the transfer saga API on 8183, both requiring a signed caller assertion verified against `secrets/trust`. Run `make keys` once, `make up`, then `make seed-operator`; sign in through `POST /v1/auth/login` and send the access token as a bearer. `deploy/compose/README.md` has the local credentials and the reset procedure.
+`make up` provides PostgreSQL 17 on 5432 (one database and role per service), NATS with JetStream on 4222 (monitoring 8222), and Redis on 6379. Service ports are HTTP/metrics: gateway 8080/9080, auth 8081/9081, wallet 8082/9082, transfer 8083/9083, notification 8084/9084, webhook 8085/9085, recon 8086/9086. Only the gateway (8080) is public; its `/v1` routes are the API. Behind it, the wallet's money API is on 8182, the transfer saga API on 8183, notification on 8084 and webhooks on 8085, all requiring a signed caller assertion verified against `secrets/trust`. NATS is on 4222 with JetStream. Run `make keys` once, `make up`, then `make seed-operator`; sign in through `POST /v1/auth/login`. Notification mail is written to `.run/mail/` by default. `deploy/compose/README.md` has the local credentials and the reset procedure.
 
 ## Deliberately deferred
 

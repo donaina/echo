@@ -70,12 +70,14 @@ type harness struct {
 // withWallet rebuilds the gateway with a different wallet upstream.
 func (h *harness) withWallet(u *url.URL) http.Handler {
 	return New(Config{
-		Auth:     h.authURL,
-		Wallet:   u,
-		Transfer: h.transferURL,
-		Verifier: h.verifier,
-		Signer:   h.signer,
-		Logger:   h.logger,
+		Auth:         h.authURL,
+		Wallet:       u,
+		Transfer:     h.transferURL,
+		Notification: h.authURL,
+		Webhook:      h.authURL,
+		Verifier:     h.verifier,
+		Signer:       h.signer,
+		Logger:       h.logger,
 	})
 }
 

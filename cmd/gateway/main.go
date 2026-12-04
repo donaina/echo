@@ -55,6 +55,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	notificationURL, err := parseURL(r, "GATEWAY_NOTIFICATION_URL")
+	if err != nil {
+		return err
+	}
+	webhookURL, err := parseURL(r, "GATEWAY_WEBHOOK_URL")
+	if err != nil {
+		return err
+	}
 	jwksURL := r.String("GATEWAY_JWKS_URL", authURL.String()+"/auth/.well-known/jwks.json")
 	redisURL := r.Required("GATEWAY_REDIS_URL")
 	signingKey := r.Required("GATEWAY_SIGNING_KEY_FILE")
@@ -106,14 +114,16 @@ func run() error {
 	probes.Ready()
 
 	handler := gateway.New(gateway.Config{
-		Auth:     authURL,
-		Wallet:   walletURL,
-		Transfer: transferURL,
-		Verifier: gateway.NewVerifier(jwksURL, nil),
-		Limiter:  gateway.NewLimiter(rdb, logger),
-		Denylist: gateway.NewDenylist(rdb),
-		Signer:   caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
-		Logger:   logger,
+		Auth:         authURL,
+		Wallet:       walletURL,
+		Transfer:     transferURL,
+		Notification: notificationURL,
+		Webhook:      webhookURL,
+		Verifier:     gateway.NewVerifier(jwksURL, nil),
+		Limiter:      gateway.NewLimiter(rdb, logger),
+		Denylist:     gateway.NewDenylist(rdb),
+		Signer:       caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
+		Logger:       logger,
 	})
 
 	srv := httpserver.New(httpserver.Options{
@@ -130,7 +140,8 @@ func run() error {
 	})
 	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr,
 		"auth", authURL.String(), "wallet", walletURL.String(),
-		"transfer", transferURL.String(), "jwks", jwksURL)
+		"transfer", transferURL.String(), "notification", notificationURL.String(),
+		"webhook", webhookURL.String(), "jwks", jwksURL)
 	return srv.Run(ctx)
 }
 
