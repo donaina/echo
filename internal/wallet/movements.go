@@ -24,7 +24,7 @@ const lockAttempts = 3
 // Fund credits a wallet from the settlement account. A credit needs no
 // sufficiency check, but it still takes the account lock so that a frozen or
 // closed account is refused at the same point as a debit.
-func (s *Store) Fund(ctx context.Context, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, by, correlationID string) (ledger.Transaction, error) {
+func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
 	w, err := s.Account(ctx, walletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -42,6 +42,9 @@ func (s *Store) Fund(ctx context.Context, walletID string, amount ledger.AmountM
 	err = s.withAccountLocks(ctx, []string{w.ID, settlement.ID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		walletAcc := locked[w.ID]
 		source := locked[settlement.ID]
+		if err := Authorize(actor, walletAcc, NeedFund); err != nil {
+			return err
+		}
 		if err := creditable(walletAcc); err != nil {
 			return err
 		}
@@ -51,7 +54,7 @@ func (s *Store) Fund(ctx context.Context, walletID string, amount ledger.AmountM
 		tx, err := ledger.Build([]ledger.Leg{
 			{AccountID: source.ID, DeltaMinor: -amount, Currency: source.Currency},
 			{AccountID: walletAcc.ID, DeltaMinor: amount, Currency: walletAcc.Currency},
-		}, newTransaction(w.TenantID, ledger.FundWallet, reference, by, correlationID))
+		}, newTransaction(w.TenantID, ledger.FundWallet, reference, actor.CreatedBy(), correlationID))
 		if err != nil {
 			return err
 		}
@@ -72,7 +75,7 @@ func (s *Store) Fund(ctx context.Context, walletID string, amount ledger.AmountM
 
 // Withdraw debits a wallet into the settlement account, but only when the
 // derived balance covers it at the moment of the write.
-func (s *Store) Withdraw(ctx context.Context, walletID string, amount ledger.AmountMinor, currency, destinationRef, reference, by, correlationID string) (ledger.Transaction, error) {
+func (s *Store) Withdraw(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, destinationRef, reference, correlationID string) (ledger.Transaction, error) {
 	w, err := s.Account(ctx, walletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -90,6 +93,9 @@ func (s *Store) Withdraw(ctx context.Context, walletID string, amount ledger.Amo
 	err = s.withAccountLocks(ctx, []string{w.ID, destination.ID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		source := locked[w.ID]
 		dest := locked[destination.ID]
+		if err := Authorize(actor, source, NeedWithdraw); err != nil {
+			return err
+		}
 		if err := debitable(source); err != nil {
 			return err
 		}
@@ -106,7 +112,7 @@ func (s *Store) Withdraw(ctx context.Context, walletID string, amount ledger.Amo
 		tx, err := ledger.Build([]ledger.Leg{
 			{AccountID: source.ID, DeltaMinor: -amount, Currency: source.Currency},
 			{AccountID: dest.ID, DeltaMinor: amount, Currency: dest.Currency},
-		}, newTransaction(w.TenantID, ledger.WithdrawWallet, reference, by, correlationID))
+		}, newTransaction(w.TenantID, ledger.WithdrawWallet, reference, actor.CreatedBy(), correlationID))
 		if err != nil {
 			return err
 		}
@@ -128,7 +134,7 @@ func (s *Store) Withdraw(ctx context.Context, walletID string, amount ledger.Amo
 // InternalTransfer moves money between two wallets in one database
 // transaction. Both legs are written together, so there is nothing to
 // compensate and no hold is needed.
-func (s *Store) InternalTransfer(ctx context.Context, fromID, toID string, amount ledger.AmountMinor, currency, reference, by, correlationID string) (ledger.Transaction, error) {
+func (s *Store) InternalTransfer(ctx context.Context, actor Actor, fromID, toID string, amount ledger.AmountMinor, currency, reference, correlationID string) (ledger.Transaction, error) {
 	if fromID == toID {
 		return ledger.Transaction{}, apperr.New(apperr.SelfTransfer, "from_account and to_account must differ")
 	}
@@ -151,6 +157,9 @@ func (s *Store) InternalTransfer(ctx context.Context, fromID, toID string, amoun
 	err = s.withAccountLocks(ctx, []string{from.ID, to.ID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		source := locked[from.ID]
 		dest := locked[to.ID]
+		if err := Authorize(actor, source, NeedTransfer); err != nil {
+			return err
+		}
 		if err := debitable(source); err != nil {
 			return err
 		}
@@ -167,7 +176,7 @@ func (s *Store) InternalTransfer(ctx context.Context, fromID, toID string, amoun
 		tx, err := ledger.Build([]ledger.Leg{
 			{AccountID: source.ID, DeltaMinor: -amount, Currency: source.Currency},
 			{AccountID: dest.ID, DeltaMinor: amount, Currency: dest.Currency},
-		}, newTransaction(from.TenantID, ledger.InternalTransfer, reference, by, correlationID))
+		}, newTransaction(from.TenantID, ledger.InternalTransfer, reference, actor.CreatedBy(), correlationID))
 		if err != nil {
 			return err
 		}

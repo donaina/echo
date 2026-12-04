@@ -17,12 +17,15 @@ import (
 // PlaceHold reserves amount from an account. It changes available balance and
 // produces no entries; only a capture moves money. Calling it again with the
 // same id and terms is a no-op, which is what makes the saga's retry safe.
-func (s *Store) PlaceHold(ctx context.Context, holdID, accountID string, amount ledger.AmountMinor, currency, reference, createdBy string, ttl time.Duration) (ledger.Hold, error) {
+func (s *Store) PlaceHold(ctx context.Context, actor Actor, holdID, accountID string, amount ledger.AmountMinor, currency, reference string, ttl time.Duration) (ledger.Hold, error) {
 	expiresAt := time.Now().UTC().Add(ttl)
 	var out ledger.Hold
 
 	err := s.withAccountLocks(ctx, []string{accountID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		acc := locked[accountID]
+		if err := Authorize(actor, acc, NeedInternal); err != nil {
+			return err
+		}
 		if acc.Currency != currency {
 			return mismatch(currency, acc.Currency)
 		}
@@ -57,7 +60,7 @@ func (s *Store) PlaceHold(ctx context.Context, holdID, accountID string, amount 
 			AmountMinor: int64(amount),
 			Currency:    currency,
 			Reference:   reference,
-			CreatedBy:   createdBy,
+			CreatedBy:   actor.CreatedBy(),
 			ExpiresAt:   pgtype.Timestamptz{Time: expiresAt, Valid: true},
 		})
 		if err != nil {
@@ -75,7 +78,7 @@ func (s *Store) PlaceHold(ctx context.Context, holdID, accountID string, amount 
 // Capture turns a hold into money movement: one balanced transaction from the
 // held account into settlement. Capturing an already captured hold returns the
 // original transaction, so the saga can retry it.
-func (s *Store) Capture(ctx context.Context, holdID string) (ledger.Hold, ledger.Transaction, error) {
+func (s *Store) Capture(ctx context.Context, actor Actor, holdID string) (ledger.Hold, ledger.Transaction, error) {
 	row, err := s.q.GetHold(ctx, holdID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ledger.Hold{}, ledger.Transaction{}, apperr.New(apperr.Conflict, "no hold with that id")
@@ -105,6 +108,10 @@ func (s *Store) Capture(ctx context.Context, holdID string) (ledger.Hold, ledger
 			return err
 		}
 		h := holdFromRow(held)
+
+		if err := Authorize(actor, locked[source.ID], NeedInternal); err != nil {
+			return err
+		}
 
 		switch h.Status {
 		case ledger.HoldCaptured:
@@ -180,7 +187,7 @@ func (s *Store) Capture(ctx context.Context, holdID string) (ledger.Hold, ledger
 
 // Release returns a reservation without moving money. Releasing a released or
 // expired hold is a no-op; releasing a captured one is a conflict.
-func (s *Store) Release(ctx context.Context, holdID string) (ledger.Hold, error) {
+func (s *Store) Release(ctx context.Context, actor Actor, holdID string) (ledger.Hold, error) {
 	var out ledger.Hold
 	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
 		q := s.q.WithTx(db)
@@ -192,6 +199,13 @@ func (s *Store) Release(ctx context.Context, holdID string) (ledger.Hold, error)
 			return err
 		}
 		h := holdFromRow(row)
+		account, err := q.GetAccount(ctx, h.AccountID)
+		if err != nil {
+			return err
+		}
+		if err := Authorize(actor, accountFromRow(account), NeedInternal); err != nil {
+			return err
+		}
 		switch h.Status {
 		case ledger.HoldReleased, ledger.HoldExpired:
 			out = h

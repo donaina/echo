@@ -8,15 +8,17 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 `dev-marker/payments` teaching codebase, but every decision here is made again and
 written down.
 
-> **Status: Stages 0–3.** The specification is in `docs/` and the code is catching up:
-> seven services with a lifecycle, the ledger, fund, withdraw and internal transfers,
-> idempotency keys on every money write, holds, and the transfer saga with a stub
-> destination. Its terminal event is written to the outbox; the relay that publishes
-> it is Stage 5.
+> **Status: Stages 0–4.** The specification is in `docs/` and the code is catching up:
+> the ledger, fund, withdraw and internal transfers, idempotency, holds, the transfer
+> saga, and now identity and the public edge — registration, login, rotating refresh
+> tokens, token verification and rate limits at the gateway, and authorisation decided
+> in the wallet. Terminal events are written to the outbox; the relay that publishes
+> them is Stage 5.
 >
-> **Everything money-facing is still internal.** The wallet (8182) and transfer (8183)
-> APIs sit behind a service token on internal ports; the public edge arrives in
-> Stage 4. The destination is a stub until Stages 7 and 8.
+> **Everything is reached through the gateway on 8080.** The wallet and transfer
+> services listen on internal ports and accept only a signed caller assertion; the
+> shared service token of Stage 2 is gone. The transfer destination is a stub until
+> Stages 7 and 8.
 
 ---
 

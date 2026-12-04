@@ -32,7 +32,7 @@ database.
 
 | Table | Key columns | Retention |
 |---|---|---|
-| `users` | `id`, `email_normalised` (unique), `phone`, `status` | Redacted on erasure, row kept |
+| `users` | `id`, `email_normalised` (unique), `phone`, `role` (`customer`/`operator`), `status` | Redacted on erasure, row kept |
 | `credentials` | `user_id`, `password_hash`, `failed_attempts`, `locked_until` | Deleted with the user |
 | `refresh_tokens` | `token_hash` (unique), `family_id`, `expires_at`, `revoked_at` | Pruned 90 days after expiry |
 | `sessions` | `sid`, `user_id`, `revoked_at` | Same |

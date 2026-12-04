@@ -62,7 +62,7 @@ type TransferCommand struct {
 }
 
 // Fund credits a wallet from the settlement account.
-func (s *Service) Fund(ctx context.Context, cmd FundCommand, by, correlationID string) (ledger.Transaction, error) {
+func (s *Service) Fund(ctx context.Context, actor Actor, cmd FundCommand, correlationID string) (ledger.Transaction, error) {
 	id, err := requireID("wallet_id", cmd.WalletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -73,15 +73,12 @@ func (s *Service) Fund(ctx context.Context, cmd FundCommand, by, correlationID s
 	if err := requireCurrency(cmd.Currency); err != nil {
 		return ledger.Transaction{}, err
 	}
-	if err := requireCaller(by); err != nil {
-		return ledger.Transaction{}, err
-	}
-	return s.store.Fund(ctx, id, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
-		strings.TrimSpace(cmd.SourceRef), strings.TrimSpace(cmd.Reference), by, correlationID)
+	return s.store.Fund(ctx, actor, id, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
+		strings.TrimSpace(cmd.SourceRef), strings.TrimSpace(cmd.Reference), correlationID)
 }
 
 // Withdraw debits a wallet into the settlement account.
-func (s *Service) Withdraw(ctx context.Context, cmd WithdrawCommand, by, correlationID string) (ledger.Transaction, error) {
+func (s *Service) Withdraw(ctx context.Context, actor Actor, cmd WithdrawCommand, correlationID string) (ledger.Transaction, error) {
 	id, err := requireID("wallet_id", cmd.WalletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -92,15 +89,12 @@ func (s *Service) Withdraw(ctx context.Context, cmd WithdrawCommand, by, correla
 	if err := requireCurrency(cmd.Currency); err != nil {
 		return ledger.Transaction{}, err
 	}
-	if err := requireCaller(by); err != nil {
-		return ledger.Transaction{}, err
-	}
-	return s.store.Withdraw(ctx, id, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
-		strings.TrimSpace(cmd.DestinationRef), strings.TrimSpace(cmd.Reference), by, correlationID)
+	return s.store.Withdraw(ctx, actor, id, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
+		strings.TrimSpace(cmd.DestinationRef), strings.TrimSpace(cmd.Reference), correlationID)
 }
 
 // Transfer moves money between two wallets.
-func (s *Service) Transfer(ctx context.Context, cmd TransferCommand, by, correlationID string) (ledger.Transaction, error) {
+func (s *Service) Transfer(ctx context.Context, actor Actor, cmd TransferCommand, correlationID string) (ledger.Transaction, error) {
 	from, err := requireID("from_account", cmd.FromAccount)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -115,11 +109,8 @@ func (s *Service) Transfer(ctx context.Context, cmd TransferCommand, by, correla
 	if err := requireCurrency(cmd.Currency); err != nil {
 		return ledger.Transaction{}, err
 	}
-	if err := requireCaller(by); err != nil {
-		return ledger.Transaction{}, err
-	}
-	return s.store.InternalTransfer(ctx, from, to, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
-		strings.TrimSpace(cmd.Reference), by, correlationID)
+	return s.store.InternalTransfer(ctx, actor, from, to, ledger.AmountMinor(cmd.AmountMinor), cmd.Currency,
+		strings.TrimSpace(cmd.Reference), correlationID)
 }
 
 // HoldCommand reserves money in a wallet.
@@ -133,7 +124,7 @@ type HoldCommand struct {
 }
 
 // PlaceHold reserves money for a transfer that has not settled yet.
-func (s *Service) PlaceHold(ctx context.Context, cmd HoldCommand, by string) (ledger.Hold, error) {
+func (s *Service) PlaceHold(ctx context.Context, actor Actor, cmd HoldCommand) (ledger.Hold, error) {
 	holdID, err := requireID("hold_id", cmd.HoldID)
 	if err != nil {
 		return ledger.Hold{}, err
@@ -148,9 +139,6 @@ func (s *Service) PlaceHold(ctx context.Context, cmd HoldCommand, by string) (le
 	if err := requireCurrency(cmd.Currency); err != nil {
 		return ledger.Hold{}, err
 	}
-	if err := requireCaller(by); err != nil {
-		return ledger.Hold{}, err
-	}
 	ttl := cmd.TTL
 	if ttl == 0 {
 		ttl = 15 * time.Minute
@@ -158,31 +146,31 @@ func (s *Service) PlaceHold(ctx context.Context, cmd HoldCommand, by string) (le
 	if ttl < time.Second || ttl > 24*time.Hour {
 		return ledger.Hold{}, validation("ttl_seconds", "must be between 1 second and 24 hours")
 	}
-	return s.store.PlaceHold(ctx, holdID, accountID, ledger.AmountMinor(cmd.AmountMinor),
-		cmd.Currency, strings.TrimSpace(cmd.Reference), by, ttl)
+	return s.store.PlaceHold(ctx, actor, holdID, accountID, ledger.AmountMinor(cmd.AmountMinor),
+		cmd.Currency, strings.TrimSpace(cmd.Reference), ttl)
 }
 
 // Capture turns a hold into money movement.
-func (s *Service) Capture(ctx context.Context, holdID string) (ledger.Hold, ledger.Transaction, error) {
+func (s *Service) Capture(ctx context.Context, actor Actor, holdID string) (ledger.Hold, ledger.Transaction, error) {
 	id, err := requireID("hold_id", holdID)
 	if err != nil {
 		return ledger.Hold{}, ledger.Transaction{}, err
 	}
-	return s.store.Capture(ctx, id)
+	return s.store.Capture(ctx, actor, id)
 }
 
 // Release returns a reservation without moving money.
-func (s *Service) Release(ctx context.Context, holdID string) (ledger.Hold, error) {
+func (s *Service) Release(ctx context.Context, actor Actor, holdID string) (ledger.Hold, error) {
 	id, err := requireID("hold_id", holdID)
 	if err != nil {
 		return ledger.Hold{}, err
 	}
-	return s.store.Release(ctx, id)
+	return s.store.Release(ctx, actor, id)
 }
 
 // Reverse posts the equal-and-opposite transaction. Compensation uses it when
 // a remote destination rejects a debit that has already been captured.
-func (s *Service) Reverse(ctx context.Context, transactionID, reason, by, correlationID string) (ledger.Transaction, error) {
+func (s *Service) Reverse(ctx context.Context, actor Actor, transactionID, reason, correlationID string) (ledger.Transaction, error) {
 	id, err := requireID("transaction_id", transactionID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -190,20 +178,17 @@ func (s *Service) Reverse(ctx context.Context, transactionID, reason, by, correl
 	if strings.TrimSpace(reason) == "" {
 		return ledger.Transaction{}, validation("reason", "must not be empty")
 	}
-	if err := requireCaller(by); err != nil {
-		return ledger.Transaction{}, err
-	}
-	return s.store.Reverse(ctx, id, by, correlationID, strings.TrimSpace(reason), time.Now().UTC())
+	return s.store.Reverse(ctx, actor, id, correlationID, strings.TrimSpace(reason), time.Now().UTC())
 }
 
 // Wallet returns a customer wallet and its derived balances. A system account
 // is not a wallet and does not exist to this service's callers.
-func (s *Service) Wallet(ctx context.Context, id string) (WalletView, error) {
+func (s *Service) Wallet(ctx context.Context, actor Actor, id string) (WalletView, error) {
 	id, err := requireID("wallet_id", id)
 	if err != nil {
 		return WalletView{}, err
 	}
-	w, err := s.store.Wallet(ctx, id)
+	w, err := s.store.Wallet(ctx, actor, id)
 	if err != nil {
 		return WalletView{}, err
 	}
@@ -214,8 +199,8 @@ func (s *Service) Wallet(ctx context.Context, id string) (WalletView, error) {
 }
 
 // Entries returns one page of a wallet's entries, newest first.
-func (s *Service) Entries(ctx context.Context, id, cursor string, limit int) (EntryPage, error) {
-	if _, err := s.Wallet(ctx, id); err != nil {
+func (s *Service) Entries(ctx context.Context, actor Actor, id, cursor string, limit int) (EntryPage, error) {
+	if _, err := s.Wallet(ctx, actor, id); err != nil {
 		return EntryPage{}, err
 	}
 	if limit == 0 {
@@ -225,7 +210,7 @@ func (s *Service) Entries(ctx context.Context, id, cursor string, limit int) (En
 		return EntryPage{}, validation("limit",
 			fmt.Sprintf("must be between 1 and %d", MaxPageSize))
 	}
-	return s.store.Entries(ctx, id, cursor, limit)
+	return s.store.Entries(ctx, actor, id, cursor, limit)
 }
 
 func requireID(field, raw string) (string, error) {
@@ -250,11 +235,35 @@ func requireCurrency(currency string) error {
 	return nil
 }
 
-func requireCaller(by string) error {
-	if strings.TrimSpace(by) == "" {
-		return validation("X-Echo-Caller", "the caller identity is required")
+// CreateWallet opens a customer wallet owned by the caller, in one currency.
+func (s *Service) CreateWallet(ctx context.Context, actor Actor, currency string) (ledger.Account, error) {
+	if actor.Subject == "" {
+		return ledger.Account{}, apperr.New(apperr.Forbidden,
+			"only a user can open a wallet")
 	}
-	return nil
+	if !ledger.ValidCurrency(currency) {
+		return ledger.Account{}, validation("currency",
+			"must be a three-letter ISO 4217 code")
+	}
+	// We support a currency when there is a settlement account to fund it.
+	if _, err := s.store.SystemAccount(ctx, Tenant, ledger.AccountSettlement, currency); err != nil {
+		return ledger.Account{}, validation("currency", "unsupported currency")
+	}
+	owner := actor.Subject
+	account, err := ledger.OpenAccount(ledger.NewAccount{
+		TenantID: Tenant,
+		OwnerRef: &owner,
+		Type:     ledger.AccountWallet,
+		Currency: currency,
+	})
+	if err != nil {
+		return ledger.Account{}, err
+	}
+	created, err := s.store.CreateAccount(ctx, account)
+	if err != nil {
+		return ledger.Account{}, err
+	}
+	return created, nil
 }
 
 func validation(field, message string) error {

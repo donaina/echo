@@ -19,9 +19,12 @@ type WalletView struct {
 }
 
 // Wallet returns an account and its derived balances.
-func (s *Store) Wallet(ctx context.Context, id string) (WalletView, error) {
+func (s *Store) Wallet(ctx context.Context, actor Actor, id string) (WalletView, error) {
 	account, err := s.Account(ctx, id)
 	if err != nil {
+		return WalletView{}, err
+	}
+	if err := Authorize(actor, account, NeedRead); err != nil {
 		return WalletView{}, err
 	}
 	balance, err := s.Balance(ctx, id)
@@ -72,7 +75,14 @@ type EntryPage struct {
 
 // Entries returns a page of an account's entries, newest first. The cursor is
 // the (created_at, id) of the last entry on the previous page.
-func (s *Store) Entries(ctx context.Context, accountID, cursor string, limit int) (EntryPage, error) {
+func (s *Store) Entries(ctx context.Context, actor Actor, accountID, cursor string, limit int) (EntryPage, error) {
+	account, err := s.Account(ctx, accountID)
+	if err != nil {
+		return EntryPage{}, err
+	}
+	if err := Authorize(actor, account, NeedRead); err != nil {
+		return EntryPage{}, err
+	}
 	// Fetch one more than the page holds: if it comes back, there is another
 	// page, and no count is needed.
 	fetch := int32(limit + 1)

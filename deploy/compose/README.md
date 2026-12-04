@@ -10,8 +10,9 @@ images arrive with the deployment stage.
 | PostgreSQL | 5432 | One instance, one database per service |
 | NATS | 4222 | JetStream enabled; monitoring on 8222 |
 | Redis | 6379 | Rate limits and short-lived state only |
-| Wallet internal API | 8182 | Served by the wallet process, not by compose; `X-Echo-Service-Token` required (`make up` defaults it to `local-dev-service-token`) |
-| Transfer internal API | 8183 | Served by the transfer process; same token; calls the wallet at `WALLET_URL` |
+| Wallet internal API | 8182 | Served by the wallet process, not by compose; a signed caller assertion is required |
+| Transfer internal API | 8183 | Served by the transfer process; same assertion; calls the wallet at `WALLET_URL` |
+| Public API | 8080 | The gateway; every `/v1` route |
 
 Service ports are in `docs/reference/environments.md`.
 
@@ -35,11 +36,16 @@ outside this stack.
 ## Commands
 
 ```bash
-make up       # start the stack, build, migrate and run all seven services
-make logs     # follow the services' logs
-make down     # stop the services and the stack, keeping data
-make reset    # stop everything, delete the volumes, start again
+make keys          # development Ed25519 keys under secrets/ (once)
+make up            # start the stack, build, migrate and run all seven services
+make seed-operator # the operator the demo funds wallets with
+make logs          # follow the services' logs
+make down          # stop the services and the stack, keeping data
+make reset         # stop everything, delete the volumes, start again
 ```
+
+`secrets/` is gitignored. The keys are development-only: rotating them is re-running
+`make keys` after deleting the files, which invalidates every issued token.
 
 The data volume `pgdata` survives `make down`. `make reset` deletes it, which
 is the only way to re-run the init script: it runs once, on an empty volume.

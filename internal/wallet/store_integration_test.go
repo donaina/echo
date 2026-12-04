@@ -114,7 +114,7 @@ func TestPostDeriveAndReverse(t *testing.T) {
 		t.Fatalf("bob = %d, want 100000", got)
 	}
 
-	reversal, err := s.Reverse(ctx, transfer.ID, "operator-1", "corr-reversal", "wrong payee", time.Now().UTC())
+	reversal, err := s.Reverse(ctx, remedy(), transfer.ID, "corr-reversal", "wrong payee", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("Reverse: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestPostDeriveAndReverse(t *testing.T) {
 		t.Fatalf("entries = %d, want 4 (two posted, two reversing)", entries)
 	}
 
-	if _, err := s.Reverse(ctx, transfer.ID, "operator-1", "corr-2", "again", time.Now().UTC()); err == nil {
+	if _, err := s.Reverse(ctx, remedy(), transfer.ID, "corr-2", "again", time.Now().UTC()); err == nil {
 		t.Fatal("reversed the same transaction twice")
 	}
 }
@@ -304,7 +304,7 @@ func TestReverseRequiresAReason(t *testing.T) {
 	alice := openAccount(t, s, ledger.AccountWallet, &owner)
 	tx := fund(t, s, settlement, alice, 500)
 
-	if _, err := s.Reverse(context.Background(), tx.ID, "operator-1", "corr-1", "", time.Now().UTC()); err == nil {
+	if _, err := s.Reverse(context.Background(), remedy(), tx.ID, "corr-1", "", time.Now().UTC()); err == nil {
 		t.Fatal("reversed with an empty reason")
 	}
 }

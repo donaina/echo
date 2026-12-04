@@ -5,18 +5,19 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	authmigrations "github.com/donaina/echo/db/auth"
+	"github.com/donaina/echo/internal/auth"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
+	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at build time:
@@ -32,6 +33,8 @@ func main() {
 
 func run() error {
 	migrateOnly := flag.Bool("migrate", false, "apply the service's migrations and exit")
+	seedOperator := flag.Bool("seed-operator", false,
+		"create the operator account named by AUTH_OPERATOR_EMAIL and AUTH_OPERATOR_PASSWORD")
 	flag.Parse()
 
 	r := config.New(os.LookupEnv)
@@ -39,7 +42,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-
 	logger := logging.New(os.Stdout, logging.Options{
 		Service: "auth",
 		Version: version,
@@ -70,9 +72,45 @@ func run() error {
 		return nil
 	}
 
-	// A service refuses to serve a database older than the code it ships with.
 	if err := migrate.EnsureCurrent(ctx, pool, authmigrations.Migrations); err != nil {
 		return err
+	}
+
+	// Runtime configuration is read only once the service is actually
+	// serving: a migration run needs the database and nothing else.
+	signingKey := r.Required("AUTH_SIGNING_KEY_FILE")
+	publishedDir := r.String("AUTH_PUBLIC_KEYS_DIR", "")
+	redisURL := r.Required("AUTH_REDIS_URL")
+	var operatorEmail, operatorPassword string
+	if *seedOperator {
+		operatorEmail = r.Required("AUTH_OPERATOR_EMAIL")
+		operatorPassword = r.Required("AUTH_OPERATOR_PASSWORD")
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+
+	keyset, err := auth.LoadKeyset(signingKey, publishedDir)
+	if err != nil {
+		return err
+	}
+
+	opts, err := redis.ParseURL(redisURL)
+	if err != nil {
+		return fmt.Errorf("AUTH_REDIS_URL: %w", err)
+	}
+	rdb := redis.NewClient(opts)
+	defer rdb.Close()
+
+	svc := auth.NewService(auth.NewStore(pool), keyset, auth.NewDenylist(rdb))
+
+	if *seedOperator {
+		user, err := svc.CreateOperator(ctx, operatorEmail, operatorPassword)
+		if err != nil {
+			return fmt.Errorf("seed operator: %w", err)
+		}
+		logger.Info("operator created", "user", user.ID, "email", user.Email)
+		return nil
 	}
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
@@ -99,7 +137,7 @@ func run() error {
 		Service:         "auth",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         http.NewServeMux(),
+		Handler:         auth.NewHandler(svc),
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,
@@ -107,6 +145,7 @@ func run() error {
 		DrainDelay:      cfg.DrainDelay,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	})
-	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
+	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr,
+		"kid", keyset.KID())
 	return srv.Run(ctx)
 }

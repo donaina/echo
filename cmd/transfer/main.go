@@ -11,9 +11,11 @@ import (
 	"time"
 
 	transfermigrations "github.com/donaina/echo/db/transfer"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
 	"github.com/donaina/echo/internal/platform/idempotency"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
 	"github.com/donaina/echo/internal/platform/postgres"
@@ -77,18 +79,28 @@ func run() error {
 		return err
 	}
 
-	// The inbound token guards this service's API; the wallet token is what
-	// it presents when it calls the wallet. Both are required: a service that
-	// cannot authenticate its calls has no safe default.
-	serviceToken := r.Required("TRANSFER_SERVICE_TOKEN")
-	walletToken := r.Required("WALLET_SERVICE_TOKEN")
+	// This service signs its calls to the wallet as itself, carrying the user
+	// it acts for. It trusts the gateway, and nobody else, for its own API.
+	signingKey := r.Required("TRANSFER_SIGNING_KEY_FILE")
+	trustDir := r.Required("TRANSFER_TRUST_DIR")
 	walletURL := r.Required("WALLET_URL")
 	internalAddr := r.String("TRANSFER_INTERNAL_ADDR", ":8183")
 	if err := r.Err(); err != nil {
 		return err
 	}
 
-	wallet, err := walletclient.New(walletURL, walletToken)
+	pair, err := keys.LoadPrivate(signingKey)
+	if err != nil {
+		return err
+	}
+	trusted, err := keys.LoadPublicDir(trustDir)
+	if err != nil {
+		return err
+	}
+	verifier := caller.NewVerifier(trusted)
+	signer := caller.NewSigner("transfer", pair.Private, caller.DefaultTTL)
+
+	wallet, err := walletclient.New(walletURL, signer)
 	if err != nil {
 		return err
 	}
@@ -119,7 +131,7 @@ func run() error {
 
 	idemStore := idempotency.NewStore(pool)
 	svc := transfer.NewService(store, orchestrator.Wake)
-	internal := transfer.NewHandler(svc, serviceToken, idempotency.NewMiddleware(idemStore, logger))
+	internal := transfer.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger))
 	go sweep(ctx, logger, idemStore)
 
 	srv := httpserver.New(httpserver.Options{

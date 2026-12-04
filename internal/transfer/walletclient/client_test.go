@@ -2,6 +2,9 @@ package walletclient_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	stderrors "errors"
 	"net/http"
@@ -9,15 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/transfer"
 	"github.com/donaina/echo/internal/transfer/walletclient"
 )
 
 func TestClientMapsWalletResponses(t *testing.T) {
-	var token, caller string
+	var assertion string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token = r.Header.Get("X-Echo-Service-Token")
-		caller = r.Header.Get("X-Echo-Caller")
+		assertion = r.Header.Get(caller.Header)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/holds":
@@ -44,18 +47,28 @@ func TestClientMapsWalletResponses(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := walletclient.New(srv.URL, "wallet-token")
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	signer := caller.NewSigner("transfer", priv, time.Minute)
+	c, err := walletclient.New(srv.URL, signer)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	ctx := context.Background()
+	ctx := caller.WithIdentity(context.Background(), caller.Identity{Subject: "01J-user"})
 
 	if err := c.Hold(ctx, "h", "acct", 100, "NGN", "ref", time.Minute); err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	if token != "wallet-token" || caller != "transfer" {
-		t.Fatalf("headers = token %q caller %q", token, caller)
+	var got caller.Identity
+	if err := json.Unmarshal([]byte(assertion), &got); err != nil {
+		t.Fatalf("caller header is not JSON: %v", err)
 	}
+	if got.Service != "transfer" || got.Subject != "01J-user" {
+		t.Fatalf("caller = %+v, want the transfer service acting for 01J-user", got)
+	}
+	_ = base64.RawURLEncoding
 
 	tx, err := c.Capture(ctx, "h")
 	if err != nil || tx != "tx-1" {
@@ -76,7 +89,11 @@ func TestClientMapsWalletResponses(t *testing.T) {
 }
 
 func TestNewRejectsAnInvalidURL(t *testing.T) {
-	if _, err := walletclient.New("not-a-url", "tok"); err == nil {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	if _, err := walletclient.New("not-a-url", caller.NewSigner("transfer", priv, time.Minute)); err == nil {
 		t.Fatal("accepted an invalid URL")
 	}
 }

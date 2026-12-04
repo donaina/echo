@@ -46,6 +46,7 @@ const (
 	Unauthenticated        Code = "unauthenticated"
 	TokenExpired           Code = "token_expired"
 	Forbidden              Code = "forbidden"
+	NotFound               Code = "not_found"
 	AccountNotFound        Code = "account_not_found"
 	TransactionNotFound    Code = "transaction_not_found"
 	TransferNotFound       Code = "transfer_not_found"
@@ -86,6 +87,7 @@ var specs = map[Code]spec{
 	Unauthenticated:        {http.StatusUnauthorized, Rejection, "Unauthenticated"},
 	TokenExpired:           {http.StatusUnauthorized, Rejection, "Token expired"},
 	Forbidden:              {http.StatusForbidden, Rejection, "Forbidden"},
+	NotFound:               {http.StatusNotFound, Rejection, "Not found"},
 	AccountNotFound:        {http.StatusNotFound, Rejection, "Account not found"},
 	TransactionNotFound:    {http.StatusNotFound, Rejection, "Transaction not found"},
 	TransferNotFound:       {http.StatusNotFound, Rejection, "Transfer not found"},
