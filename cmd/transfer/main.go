@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
 	"github.com/donaina/echo/internal/transfer"
+	"github.com/donaina/echo/internal/transfer/rail"
 	"github.com/donaina/echo/internal/transfer/walletclient"
 )
 
@@ -87,6 +89,12 @@ func run() error {
 	trustDir := r.Required("TRANSFER_TRUST_DIR")
 	natcURL := r.Required("NATS_URL")
 	walletURL := r.Required("WALLET_URL")
+	railMode := r.String("RAIL_MODE", "sim")
+	railToken := r.Required("RAIL_INBOUND_TOKEN")
+	railOpenHour := r.Int("RAIL_OPEN_HOUR_UTC", 8)
+	railCutoffHour := r.Int("RAIL_CUTOFF_HOUR_UTC", 16)
+	railBank := r.String("RAIL_BANK_CODE", "000")
+	railHolidays := r.String("RAIL_HOLIDAYS", "")
 	internalAddr := r.String("TRANSFER_INTERNAL_ADDR", ":8183")
 	if err := r.Err(); err != nil {
 		return err
@@ -141,13 +149,28 @@ func run() error {
 	go relay.Run(ctx)
 
 	store := transfer.NewStore(pool)
-	orchestrator := transfer.NewOrchestrator(store, wallet, transfer.NewStubDestination(), logger)
+	calendar := transfer.NewCalendar(store, railOpenHour, railCutoffHour, splitList(railHolidays))
+	var destination transfer.Destination
+	switch railMode {
+	case "sim":
+		destination = transfer.NewRailDestination(rail.NewSimulator(), calendar, store, railBank, logger)
+	case "stub":
+		destination = transfer.NewStubDestination()
+	default:
+		return fmt.Errorf("RAIL_MODE must be sim or stub, got %q", railMode)
+	}
+	orchestrator := transfer.NewOrchestrator(store, wallet, destination, logger)
+	if railMode == "sim" {
+		// An outbound through the rail pays the switch's settlement account.
+		orchestrator.CaptureTo = "rail"
+	}
 	go orchestrator.Run(ctx)
 	go store.ReportStates(ctx, 15*time.Second)
 
 	idemStore := idempotency.NewStore(pool)
 	svc := transfer.NewService(store, orchestrator.Wake)
-	internal := transfer.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger))
+	railAPI := transfer.NewRailAPI(store, wallet, railToken, logger)
+	internal := transfer.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger), railAPI)
 	go sweep(ctx, logger, idemStore)
 
 	srv := httpserver.New(httpserver.Options{
@@ -167,6 +190,19 @@ func run() error {
 		"addr", cfg.HTTPAddr, "internal_addr", internalAddr,
 		"wallet", walletURL, "metrics_addr", cfg.MetricsAddr)
 	return srv.Run(ctx)
+}
+
+func splitList(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(csv, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func sweep(ctx context.Context, logger *slog.Logger, keys *idempotency.Store) {

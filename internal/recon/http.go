@@ -68,9 +68,13 @@ func (h *handler) runNow(w http.ResponseWriter, r *http.Request) {
 	if currency == "" {
 		currency = "NGN"
 	}
-	run, err := h.svc.Run(r.Context(), RunOptions{
-		Kind: req.Kind, BusinessDate: day, Currency: currency, MinAmount: req.MinAmount,
-	})
+	opts := RunOptions{Kind: req.Kind, BusinessDate: day, Currency: currency, MinAmount: req.MinAmount}
+	var run Run
+	if req.Kind == "rail-daily" {
+		run, err = h.svc.RunRail(r.Context(), opts)
+	} else {
+		run, err = h.svc.Run(r.Context(), opts)
+	}
 	if err != nil {
 		apperr.Write(w, r, apperr.Wrap(apperr.DependencyUnavailable, err, "reconciliation could not complete"))
 		return

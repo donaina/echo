@@ -27,10 +27,20 @@ var ErrNotFound = errors.New("not found")
 
 // Service runs reconciliations and drives breaks.
 type Service struct {
-	store     *Store
-	payments  Payments
-	statement Statement
-	now       func() time.Time
+	store      *Store
+	payments   Payments
+	statement  Statement
+	railCycle  RailCycleSource // nil until the rail is configured
+	railLedger RailLedger
+	now        func() time.Time
+}
+
+// WithRail adds the rail's two sides: the cycle the transfer service recorded
+// and the ledger's rail settlement account.
+func (s *Service) WithRail(cycle RailCycleSource, ledger RailLedger) *Service {
+	s.railCycle = cycle
+	s.railLedger = ledger
+	return s
 }
 
 // NewService returns a Service.
@@ -153,6 +163,65 @@ func (s *Service) openBreak(ctx context.Context, runID, kind, severity string, p
 		AccountRef: p.AccountID, ReferenceNumber: p.ReferenceNumber,
 		AmountMinor: p.AmountMinor, Currency: p.Currency, Note: note,
 	})
+}
+
+// RunRail reconciles the day's rail settlement: what the switch said it moved,
+// against what the ledger moved on the rail settlement account. A difference
+// is critical: money has changed hands at the switch and the books disagree.
+func (s *Service) RunRail(ctx context.Context, opts RunOptions) (Run, error) {
+	if s.railCycle == nil || s.railLedger == nil {
+		return Run{}, fmt.Errorf("the rail is not configured for reconciliation")
+	}
+	if opts.Kind == "" {
+		opts.Kind = "rail-daily"
+	}
+	run, err := s.store.StartRun(ctx, opts)
+	if err != nil {
+		return Run{}, err
+	}
+
+	cycle, err := s.railCycle.Cycle(ctx, opts.BusinessDate, opts.Currency)
+	if err != nil {
+		_ = s.store.FailRun(ctx, run.ID, err.Error())
+		return Run{}, fmt.Errorf("recon: no closed settlement cycle: %w", err)
+	}
+	ledgerNet, err := s.railLedger.RailNet(ctx, opts.BusinessDate, opts.Currency)
+	if err != nil {
+		_ = s.store.FailRun(ctx, run.ID, err.Error())
+		return Run{}, err
+	}
+
+	// The rail settlement account is a liability: an inbound credit moves the
+	// ledger net negative by the amount the switch now holds for us. The
+	// switch's net position is the receivable, so it should equal the
+	// negative of the ledger movement.
+	matched, unexplained := 0, 0
+	if cycle.NetPositionMinor == -ledgerNet {
+		matched = 1
+	} else {
+		unexplained = 1
+		_ = s.store.OpenBreak(ctx, Break{
+			ID: newID(), RunID: run.ID, Kind: RailSettlementMismatch, Severity: "critical",
+			ReferenceNumber: "cycle-" + opts.BusinessDate.Format("2006-01-02"),
+			AmountMinor:     cycle.NetPositionMinor + ledgerNet,
+			Currency:        opts.Currency,
+			Note: fmt.Sprintf("the switch recorded %d; the ledger moved %d",
+				cycle.NetPositionMinor, ledgerNet),
+		})
+	}
+
+	summary, _ := json.Marshal(map[string]any{
+		"cycle_net_minor": cycle.NetPositionMinor, "ledger_net_minor": ledgerNet,
+	})
+	if err := s.store.FinishRun(ctx, run, Result{
+		Matched: matched, Unexplained: unexplained, Summary: summary,
+	}); err != nil {
+		return Run{}, err
+	}
+	run.Status = "succeeded"
+	run.Matched = int32(matched)
+	run.Unexplained = int32(unexplained)
+	return run, nil
 }
 
 // Assign hands a break to a person.

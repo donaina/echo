@@ -13,7 +13,7 @@ Echo is a payments platform built one stage at a time. The documentation in `doc
 
 Read the constitution before changing anything that touches money.
 
-**Current state: Stages 0–7.** Every service, the ledger and money movement, identity and the edge, distribution, the assurance pass, and core posting: business operations reach the core through a retried posting worker, and `recon` matches them against the core's statement and owns the breaks. Stage 8 connects the rail.
+**Current state: Stages 0–8.** Every service, the ledger and money movement, identity and the edge, distribution, the assurance pass, core posting with reconciliation, and the rail: name enquiry, outbound transfers through the saga, deduplicated inbound credits, sessions with cut-offs, settlement cycles, and a critical break when the switch and the ledger disagree. Stage 9 is the hub, the pilot and hardening.
 
 ## Commands
 
@@ -95,6 +95,7 @@ These are the constitution's articles where they affect daily work:
 - **Sagas**: the transfer service owns lifecycle state and no balance. Every step is safe to repeat, and a timeout from the remote destination is `Unknown` — never compensate it.
 - **Events**: build every envelope with `internal/platform/events.New`; write it to the service's own `outbox` in the same transaction as the fact; publish only through `internal/platform/outbox`. Never publish to NATS from a request path. Consumers dedupe on `event_id` in their own `inbox` table, in the same transaction as the effect.
 - **Posting**: `fund-wallet` and `withdraw-wallet` create a posting in the same transaction as their entries; internal transfers do not post. A posting sends a business operation (never GL legs), is retried until answered, enquired about when unknown, and blocks when the account has no core mapping. A core rejection freezes the account.
+- **Rail**: outbound goes through the saga with name enquiry before the hold; an unmapped switch code is `unknown`; a duplicate code is probable-duplicate and goes to enquiry. Inbound is deduped on `(session, direction, instruction)` and the wallet credit is idempotent on the instruction id — a duplicate delivery answers success and credits nothing. Never answer the switch with success for a credit that was not written.
 - **Reconciliation**: `recon` reads postings from the wallet over the wire and the statement from the core adapter; it owns breaks, not money. A break is resolved with an actor, a note and evidence, and never by editing a ledger.
 - **Webhooks**: the partner gets the envelope verbatim, signed `t=...,v1=...`; a private or untrusted destination is refused at subscribe time and again at connect time. Secrets are encrypted at rest and returned once.
 - **Identity**: the gateway verifies access tokens against auth's JWKS and signs a 30-second caller assertion (`internal/platform/caller`); a service verifies it against `secrets/trust`-style public keys and decides ownership itself. Never trust `X-Echo-Caller` from a client, and never make an authorisation decision at the gateway that needs an account row — the wallet does that, under its lock.

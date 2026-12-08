@@ -98,7 +98,7 @@ func (s *Service) Get(ctx context.Context, id string, callerID caller.Identity) 
 }
 
 // NewHandler returns the transfer service's internal HTTP face.
-func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middleware) *http.ServeMux {
+func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middleware, rail *RailAPI) *http.ServeMux {
 	h := &handler{svc: svc}
 	mux := http.NewServeMux()
 	guard := verifier.Middleware
@@ -110,7 +110,28 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	}
 	mux.Handle("POST /transfers", money(http.HandlerFunc(h.create)))
 	mux.Handle("GET /transfers/{id}", guard(http.HandlerFunc(h.get)))
+	if rail != nil {
+		// The switch is not a platform service: it presents the rail
+		// credential, not a signed caller assertion.
+		mux.Handle("POST /rail/sessions", rail.RequireToken(http.HandlerFunc(rail.OpenSession)))
+		mux.Handle("POST /rail/inbound", rail.RequireToken(http.HandlerFunc(rail.Inbound)))
+		mux.Handle("POST /settlement/cycles", guard(requireScope("command:execute", http.HandlerFunc(rail.Settle))))
+		mux.Handle("GET /settlement/cycles", guard(requireScope("transfer:read", http.HandlerFunc(rail.Cycles))))
+		mux.Handle("GET /rail/settlement", guard(requireScope("transfer:read", http.HandlerFunc(rail.Settlement))))
+	}
 	return mux
+}
+
+// requireScope refuses a caller whose identity lacks scope.
+func requireScope(scope string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := caller.From(r.Context())
+		if !id.Has(scope) {
+			apperr.Write(w, r, apperr.New(apperr.Forbidden, "this route requires "+scope))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type handler struct {

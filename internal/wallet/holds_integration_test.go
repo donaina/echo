@@ -45,7 +45,7 @@ func TestHoldLifecycle(t *testing.T) {
 		t.Fatalf("withdraw above available = %v, want insufficient_funds", err)
 	}
 
-	captured, tx, err := s.Capture(ctx, saga(alice), holdID)
+	captured, tx, err := s.Capture(ctx, saga(alice), holdID, "")
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestHoldLifecycle(t *testing.T) {
 	}
 
 	// Capturing again returns the original transaction, not a second one.
-	again, tx2, err := s.Capture(ctx, saga(alice), holdID)
+	again, tx2, err := s.Capture(ctx, saga(alice), holdID, "")
 	if err != nil {
 		t.Fatalf("second Capture: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestHoldExpiryReleasesAvailability(t *testing.T) {
 	if avail, _ := s.Available(ctx, alice.ID); avail != 400 {
 		t.Fatalf("available after expiry = %d, want 400", avail)
 	}
-	if _, _, err := s.Capture(ctx, saga(alice), holdID); err == nil {
+	if _, _, err := s.Capture(ctx, saga(alice), holdID, ""); err == nil {
 		t.Fatal("captured an expired hold")
 	}
 }

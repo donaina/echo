@@ -78,3 +78,10 @@ ORDER BY created_at, id;
 
 -- name: PostingByReference :one
 SELECT * FROM postings WHERE reference_number = $1;
+
+-- name: RailNetBetween :one
+SELECT COALESCE(SUM(e.delta_minor), 0)::bigint AS total, count(*)::bigint AS entries
+FROM entries e
+JOIN accounts a ON a.id = e.account_id
+WHERE a.account_type = 'rail' AND a.currency = sqlc.arg(currency)
+  AND e.created_at >= sqlc.arg(from_time) AND e.created_at < sqlc.arg(to_time);

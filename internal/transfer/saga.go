@@ -103,7 +103,7 @@ type Destination interface {
 // idempotent, which is what makes a retry safe.
 type Wallet interface {
 	Hold(ctx context.Context, holdID, accountID string, amount int64, currency, reference string, ttl time.Duration) error
-	Capture(ctx context.Context, holdID string) (transactionID string, err error)
+	Capture(ctx context.Context, holdID, destination string) (transactionID string, err error)
 	Release(ctx context.Context, holdID string) error
 	Reverse(ctx context.Context, transactionID, reason string) error
 }
@@ -151,6 +151,10 @@ type Orchestrator struct {
 	Backoff   time.Duration
 	HoldTTL   time.Duration
 
+	// CaptureTo is the system account a capture pays into: settlement for a
+	// destination the core books, rail for one the switch carried.
+	CaptureTo string
+
 	wake chan struct{}
 }
 
@@ -166,6 +170,7 @@ func NewOrchestrator(store *Store, wallet Wallet, destination Destination, logge
 		Poll:        time.Second,
 		Backoff:     time.Second,
 		HoldTTL:     15 * time.Minute,
+		CaptureTo:   "settlement",
 		wake:        make(chan struct{}, 1),
 	}
 }
@@ -248,7 +253,7 @@ func (o *Orchestrator) reserve(ctx context.Context, log *slog.Logger, s Saga) {
 }
 
 func (o *Orchestrator) debit(ctx context.Context, log *slog.Logger, s Saga) {
-	txID, err := o.wallet.Capture(ctx, s.ID)
+	txID, err := o.wallet.Capture(ctx, s.ID, o.CaptureTo)
 	if err != nil {
 		if rej, ok := asRejection(err); ok {
 			_ = o.wallet.Release(ctx, s.ID)

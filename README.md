@@ -8,11 +8,10 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 `dev-marker/payments` teaching codebase, but every decision here is made again and
 written down.
 
-> **Status: Stages 0–7.** The ledger, money movement, idempotency, holds, the transfer
-> saga, identity and the edge, distribution, the assurance pass, and core posting:
-> funding and withdrawal post business operations to the core, reconciliation matches
-> them against the core's statement, and every disagreement becomes a break with an
-> owner and a history.
+> **Status: Stages 0–8.** Everything through core posting, plus the rail: name
+> enquiry, outbound transfers through the saga, deduplicated inbound credits, sessions
+> with a cut-off, settlement cycles, and a critical break when the switch and the
+> ledger disagree.
 >
 > **Everything is reached through the gateway on 8080.** The wallet and transfer
 > services listen on internal ports and accept only a signed caller assertion. The

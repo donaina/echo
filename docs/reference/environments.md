@@ -67,6 +67,13 @@ reference patterns to "lose". Reconciliation itself is configured by
 `RECON_DAILY_HOUR` (UTC, default 23), `RECON_INTRADAY_INTERVAL` (default 15m),
 `RECON_HIGH_VALUE_MINOR` and `RECON_CORE_STATEMENT_URL` (empty means the mock).
 
+The rail is configured on the transfer service: `RAIL_MODE` is `sim` (the simulator,
+the local default) or `stub`; `RAIL_INBOUND_TOKEN` is the switch's credential and has
+no default; `RAIL_OPEN_HOUR_UTC` and `RAIL_CUTOFF_HOUR_UTC` bound the session
+(`0` and `24` in the local stack, so it is always open); `RAIL_HOLIDAYS` lists
+`YYYY-MM-DD` days with no session; `RAIL_BANK_CODE` is the destination bank the
+simulator accepts. `RECON_TRANSFER_URL` enables rail settlement reconciliation.
+
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local
 inspection; production exposes the gateway alone.

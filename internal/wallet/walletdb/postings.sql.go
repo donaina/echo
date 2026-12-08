@@ -319,6 +319,32 @@ func (q *Queries) PostingsBetween(ctx context.Context, arg PostingsBetweenParams
 	return items, nil
 }
 
+const railNetBetween = `-- name: RailNetBetween :one
+SELECT COALESCE(SUM(e.delta_minor), 0)::bigint AS total, count(*)::bigint AS entries
+FROM entries e
+JOIN accounts a ON a.id = e.account_id
+WHERE a.account_type = 'rail' AND a.currency = $1
+  AND e.created_at >= $2 AND e.created_at < $3
+`
+
+type RailNetBetweenParams struct {
+	Currency string
+	FromTime pgtype.Timestamptz
+	ToTime   pgtype.Timestamptz
+}
+
+type RailNetBetweenRow struct {
+	Total   int64
+	Entries int64
+}
+
+func (q *Queries) RailNetBetween(ctx context.Context, arg RailNetBetweenParams) (RailNetBetweenRow, error) {
+	row := q.db.QueryRow(ctx, railNetBetween, arg.Currency, arg.FromTime, arg.ToTime)
+	var i RailNetBetweenRow
+	err := row.Scan(&i.Total, &i.Entries)
+	return i, err
+}
+
 const retryPosting = `-- name: RetryPosting :exec
 UPDATE postings
 SET last_error = $2, updated_at = now(),

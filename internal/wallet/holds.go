@@ -78,7 +78,7 @@ func (s *Store) PlaceHold(ctx context.Context, actor Actor, holdID, accountID st
 // Capture turns a hold into money movement: one balanced transaction from the
 // held account into settlement. Capturing an already captured hold returns the
 // original transaction, so the saga can retry it.
-func (s *Store) Capture(ctx context.Context, actor Actor, holdID string) (ledger.Hold, ledger.Transaction, error) {
+func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationType string) (ledger.Hold, ledger.Transaction, error) {
 	row, err := s.q.GetHold(ctx, holdID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ledger.Hold{}, ledger.Transaction{}, apperr.New(apperr.Conflict, "no hold with that id")
@@ -92,7 +92,13 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID string) (ledger
 	if err != nil {
 		return ledger.Hold{}, ledger.Transaction{}, err
 	}
-	destination, err := s.SystemAccount(ctx, source.TenantID, ledger.AccountSettlement, hold.Currency)
+	targetType := ledger.AccountSettlement
+	if destinationType == string(ledger.AccountRail) {
+		// An outbound rail transfer pays the switch's settlement account, not
+		// the core's: the counterparty that received the money is the rail.
+		targetType = ledger.AccountRail
+	}
+	destination, err := s.SystemAccount(ctx, source.TenantID, targetType, hold.Currency)
 	if err != nil {
 		return ledger.Hold{}, ledger.Transaction{}, err
 	}

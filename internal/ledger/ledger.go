@@ -29,11 +29,12 @@ const (
 	AccountFee        AccountType = "fee"
 	AccountSuspense   AccountType = "suspense"
 	AccountSettlement AccountType = "settlement"
+	AccountRail       AccountType = "rail" // the switch's settlement position
 )
 
 func (t AccountType) valid() bool {
 	switch t {
-	case AccountWallet, AccountFee, AccountSuspense, AccountSettlement:
+	case AccountWallet, AccountFee, AccountSuspense, AccountSettlement, AccountRail:
 		return true
 	}
 	return false

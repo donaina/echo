@@ -21,10 +21,21 @@ import (
 // unbounded retry is a retry storm.
 const lockAttempts = 3
 
-// Fund credits a wallet from the settlement account. A credit needs no
+// Fund credits a wallet from the core's settlement account. A credit needs no
 // sufficiency check, but it still takes the account lock so that a frozen or
 // closed account is refused at the same point as a debit.
 func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
+	return s.fundFrom(ctx, actor, NeedFund, ledger.AccountSettlement, walletID, amount, currency, sourceRef, reference, correlationID)
+}
+
+// CreditFromRail credits a wallet from the rail's settlement position: money
+// that arrived through the switch.
+func (s *Store) CreditFromRail(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
+	return s.fundFrom(ctx, actor, NeedRailCredit, ledger.AccountRail, walletID, amount, currency, sourceRef, reference, correlationID)
+}
+
+// fundFrom credits walletID from one of the platform's system accounts.
+func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType ledger.AccountType, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
 	w, err := s.Account(ctx, walletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -32,7 +43,7 @@ func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount l
 	if currency != w.Currency {
 		return ledger.Transaction{}, mismatch(currency, w.Currency)
 	}
-	settlement, err := s.SystemAccount(ctx, w.TenantID, ledger.AccountSettlement, w.Currency)
+	settlement, err := s.SystemAccount(ctx, w.TenantID, sourceType, w.Currency)
 	if err != nil {
 		return ledger.Transaction{}, apperr.New(apperr.CurrencyMismatch,
 			fmt.Sprintf("%s is not a supported currency", currency))
@@ -42,7 +53,7 @@ func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount l
 	err = s.withAccountLocks(ctx, []string{w.ID, settlement.ID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		walletAcc := locked[w.ID]
 		source := locked[settlement.ID]
-		if err := Authorize(actor, walletAcc, NeedFund); err != nil {
+		if err := Authorize(actor, walletAcc, need); err != nil {
 			return err
 		}
 		if err := creditable(walletAcc); err != nil {

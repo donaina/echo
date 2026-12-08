@@ -15,6 +15,7 @@ type Scheduler struct {
 
 	Currency       string
 	DailyHourUTC   int
+	Rail           bool // run the rail settlement reconciliation too
 	IntradayEvery  time.Duration
 	HighValueMinor int64
 	now            func() time.Time
@@ -48,6 +49,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 				yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).
 					AddDate(0, 0, -1)
 				s.run(ctx, RunOptions{Kind: "core-daily", BusinessDate: yesterday, Currency: s.Currency})
+				if s.Rail {
+					s.runRail(ctx, yesterday)
+				}
 			}
 		case <-intraday.C:
 			now := s.now().UTC()
@@ -58,6 +62,16 @@ func (s *Scheduler) Run(ctx context.Context) {
 			})
 		}
 	}
+}
+
+func (s *Scheduler) runRail(ctx context.Context, day time.Time) {
+	run, err := s.svc.RunRail(ctx, RunOptions{Kind: "rail-daily", BusinessDate: day, Currency: s.Currency})
+	if err != nil {
+		s.logger.ErrorContext(ctx, "rail reconciliation failed", "err", err)
+		return
+	}
+	s.logger.InfoContext(ctx, "rail reconciliation finished",
+		"matched", run.Matched, "unexplained", run.Unexplained)
 }
 
 func (s *Scheduler) run(ctx context.Context, opts RunOptions) {

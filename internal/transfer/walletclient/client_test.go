@@ -70,7 +70,7 @@ func TestClientMapsWalletResponses(t *testing.T) {
 	}
 	_ = base64.RawURLEncoding
 
-	tx, err := c.Capture(ctx, "h")
+	tx, err := c.Capture(ctx, "h", "")
 	if err != nil || tx != "tx-1" {
 		t.Fatalf("Capture = %q, %v", tx, err)
 	}

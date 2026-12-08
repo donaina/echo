@@ -214,7 +214,7 @@ func TestSagaResumesFromADebitedState(t *testing.T) {
 	if err := f.wallet.Hold(ctx, s.ID, "alice", 250, "NGN", "ref-1", time.Minute); err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	txID, err := f.wallet.Capture(ctx, s.ID)
+	txID, err := f.wallet.Capture(ctx, s.ID, "")
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestSagaCompensatesWhenResuming(t *testing.T) {
 	if err := f.wallet.Hold(ctx, s.ID, "alice", 250, "NGN", "ref-1", time.Minute); err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	txID, err := f.wallet.Capture(ctx, s.ID)
+	txID, err := f.wallet.Capture(ctx, s.ID, "")
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -318,6 +318,11 @@ type fakeWallet struct {
 	holds    map[string]*fakeHold
 	txs      map[string]*fakeTx
 	reversed map[string]bool
+
+	// Rail side: the account each instruction credited, and accounts that
+	// cannot receive (frozen or unknown), which route to suspense.
+	railCredits map[string]string
+	frozen      map[string]bool
 }
 
 type fakeHold struct {
@@ -337,11 +342,41 @@ type fakeTx struct {
 
 func newFakeWallet() *fakeWallet {
 	return &fakeWallet{
-		balances: map[string]int64{},
-		holds:    map[string]*fakeHold{},
-		txs:      map[string]*fakeTx{},
-		reversed: map[string]bool{},
+		balances:    map[string]int64{},
+		holds:       map[string]*fakeHold{},
+		txs:         map[string]*fakeTx{},
+		reversed:    map[string]bool{},
+		railCredits: map[string]string{},
+		frozen:      map[string]bool{},
 	}
+}
+
+// RailCredit credits an inbound rail payment once per instruction id.
+func (w *fakeWallet) RailCredit(_ context.Context, accountID string, amount int64, _, instruction, _ string, fallbackSuspense bool) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if credited, ok := w.railCredits[instruction]; ok {
+		return credited, nil
+	}
+	credited := accountID
+	if fallbackSuspense && (w.frozen[accountID] || w.balances[accountID] == 0 && accountID == "unknown") {
+		credited = "suspense-account"
+	}
+	w.balances[credited] += amount
+	w.railCredits[instruction] = credited
+	return credited, nil
+}
+
+func (w *fakeWallet) freeze(account string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.frozen[account] = true
+}
+
+func (w *fakeWallet) railCreditCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.railCredits)
 }
 
 func (w *fakeWallet) fund(account string, amount int64) {
@@ -366,7 +401,7 @@ func (w *fakeWallet) Hold(_ context.Context, holdID, accountID string, amount in
 	return nil
 }
 
-func (w *fakeWallet) Capture(_ context.Context, holdID string) (string, error) {
+func (w *fakeWallet) Capture(_ context.Context, holdID, _ string) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	h, ok := w.holds[holdID]

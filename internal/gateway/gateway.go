@@ -98,6 +98,9 @@ func New(cfg Config) *Gateway {
 	g.authed("POST /v1/webhooks/subscriptions/{id}/replay", cfg.Webhook, "/webhooks/subscriptions/{id}/replay", "default", []string{"command:execute"})
 	g.authed("POST /v1/webhooks/subscriptions/{id}/disable", cfg.Webhook, "/webhooks/subscriptions/{id}/disable", "default", []string{"command:execute"})
 
+	g.authed("GET /v1/settlement/cycles", cfg.Transfer, "/settlement/cycles", "default", []string{"transfer:read"})
+	g.authed("POST /v1/settlement/cycles", cfg.Transfer, "/settlement/cycles", "default", []string{"command:execute"})
+
 	// Reconciliation is an operator surface: reading it needs recon:read,
 	// changing a break needs recon:resolve.
 	g.authed("GET /v1/recon/runs", cfg.Recon, "/recon/runs", "default", []string{"recon:read"})
