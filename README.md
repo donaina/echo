@@ -8,10 +8,10 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 `dev-marker/payments` teaching codebase, but every decision here is made again and
 written down.
 
-> **Status: Stages 0–5.** The ledger, money movement, idempotency, holds, the transfer
-> saga, identity and the public edge, and now distribution: the outbox relay publishes
-> to NATS JetStream, the notification service emails a receipt, and a partner's
-> endpoint receives a signed webhook — each exactly once per event.
+> **Status: Stages 0–6.** The ledger, money movement, idempotency, holds, the transfer
+> saga, identity and the edge, distribution — and the assurance pass: tiers, fuzzing,
+> a load test that asserts the books balance, a chaos game day, verified balance
+> checkpoints, alerts and runbooks.
 >
 > **Everything is reached through the gateway on 8080.** The wallet and transfer
 > services listen on internal ports and accept only a signed caller assertion. The

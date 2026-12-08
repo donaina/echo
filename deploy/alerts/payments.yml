@@ -1,0 +1,59 @@
+# Alerts on symptoms, not causes. Every alert names a runbook; a runbook that
+# does not exist fails this file's review.
+groups:
+  - name: ledger
+    rules:
+      - alert: LedgerIntegrityBreak
+        expr: echo_ledger_integrity_breaks_open > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "A checkpoint disagrees with the entries"
+          description: "The integrity job deleted a checkpoint for {{ $value }} account(s). Derivation is falling back to full sums; find the write path that drifted."
+          runbook: deploy/runbooks/ledger-integrity-break.md
+
+      - alert: BalanceDerivationSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(echo_balance_derivation_duration_seconds_bucket{kind="full"}[5m]))) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Full balance derivation is p99 over 50ms"
+          description: "Accounts without a recent checkpoint are deriving from full history. The checkpoint job is behind."
+          runbook: deploy/runbooks/balance-derivation-slow.md
+
+  - name: distribution
+    rules:
+      - alert: OutboxLagging
+        expr: echo_outbox_oldest_unpublished_seconds > 30
+        for: 5m
+        labels: { severity: high }
+        annotations:
+          summary: "Outbox has unpublished events older than 30s"
+          description: "The relay is down or NATS is unreachable. Events exist; consumers are behind."
+          runbook: deploy/runbooks/outbox-lagging.md
+
+      - alert: SagaStuck
+        expr: max_over_time(echo_transfer_sagas_by_state{state=~"received|reserved|debited|compensating"}[15m]) > 0
+          and on() (sum(rate(echo_transfer_sagas_by_state[15m])) == 0)
+        for: 15m
+        labels: { severity: high }
+        annotations:
+          summary: "Transfers are sitting in a non-terminal state"
+          description: "The saga worker is not draining a state. Check the worker, the wallet, and the destination."
+          runbook: deploy/runbooks/saga-stuck.md
+
+      - alert: WebhookDeadLetters
+        expr: increase(echo_webhook_attempts_total{outcome="dead"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Webhook deliveries reached the dead letter"
+          description: "A partner's endpoint is failing. The subscription may be paused."
+          runbook: deploy/runbooks/webhook-dead-letter.md
+
+      - alert: NotificationDeadLetters
+        expr: increase(echo_notifications_sent_total{outcome="dead"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Notifications reached the dead letter"
+          description: "A recipient cannot be resolved or the provider is failing."
+          runbook: deploy/runbooks/notification-dead-letter.md

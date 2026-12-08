@@ -7,7 +7,59 @@ package walletdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const accountsNeedingCheckpoint = `-- name: AccountsNeedingCheckpoint :many
+SELECT a.id
+FROM accounts a
+LEFT JOIN LATERAL (
+    SELECT as_of_created_at FROM balance_checkpoints c
+    WHERE c.account_id = a.id
+    ORDER BY c.as_of_created_at DESC LIMIT 1
+) latest ON true
+WHERE latest.as_of_created_at IS NULL
+   OR latest.as_of_created_at < now() - $1::bigint * interval '1 second'
+ORDER BY a.created_at
+LIMIT $2
+`
+
+type AccountsNeedingCheckpointParams struct {
+	MinAgeSeconds int64
+	RowLimit      int32
+}
+
+func (q *Queries) AccountsNeedingCheckpoint(ctx context.Context, arg AccountsNeedingCheckpointParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, accountsNeedingCheckpoint, arg.MinAgeSeconds, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countEntries = `-- name: CountEntries :one
+SELECT count(*)::bigint FROM entries WHERE account_id = $1
+`
+
+func (q *Queries) CountEntries(ctx context.Context, accountID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countEntries, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
 
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, tenant_id, owner_ref, account_type, currency, status)
@@ -48,6 +100,15 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 	return i, err
 }
 
+const deleteCheckpoints = `-- name: DeleteCheckpoints :exec
+DELETE FROM balance_checkpoints WHERE account_id = $1
+`
+
+func (q *Queries) DeleteCheckpoints(ctx context.Context, accountID string) error {
+	_, err := q.db.Exec(ctx, deleteCheckpoints, accountID)
+	return err
+}
+
 const getAccount = `-- name: GetAccount :one
 SELECT id, tenant_id, owner_ref, account_type, currency, status, created_at, updated_at, version FROM accounts WHERE id = $1
 `
@@ -82,6 +143,29 @@ func (q *Queries) GetAccountBalance(ctx context.Context, accountID string) (int6
 	return balance, err
 }
 
+const getLatestCheckpoint = `-- name: GetLatestCheckpoint :one
+SELECT id, account_id, as_of_created_at, as_of_entry_id, balance_minor, entry_count, verified_at, created_at FROM balance_checkpoints
+WHERE account_id = $1
+ORDER BY as_of_created_at DESC, as_of_entry_id DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLatestCheckpoint(ctx context.Context, accountID string) (BalanceCheckpoint, error) {
+	row := q.db.QueryRow(ctx, getLatestCheckpoint, accountID)
+	var i BalanceCheckpoint
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AsOfCreatedAt,
+		&i.AsOfEntryID,
+		&i.BalanceMinor,
+		&i.EntryCount,
+		&i.VerifiedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getSystemAccount = `-- name: GetSystemAccount :one
 SELECT id, tenant_id, owner_ref, account_type, currency, status, created_at, updated_at, version FROM accounts
 WHERE tenant_id = $1 AND account_type = $2 AND currency = $3
@@ -110,6 +194,65 @@ func (q *Queries) GetSystemAccount(ctx context.Context, arg GetSystemAccountPara
 	return i, err
 }
 
+const insertCheckpoint = `-- name: InsertCheckpoint :one
+INSERT INTO balance_checkpoints (
+    id, account_id, as_of_created_at, as_of_entry_id, balance_minor, entry_count, verified_at
+) VALUES ($1, $2, $3, $4, $5, $6, now())
+ON CONFLICT (account_id, as_of_created_at, as_of_entry_id) DO NOTHING
+RETURNING id, account_id, as_of_created_at, as_of_entry_id, balance_minor, entry_count, verified_at, created_at
+`
+
+type InsertCheckpointParams struct {
+	ID            string
+	AccountID     string
+	AsOfCreatedAt pgtype.Timestamptz
+	AsOfEntryID   string
+	BalanceMinor  int64
+	EntryCount    int64
+}
+
+func (q *Queries) InsertCheckpoint(ctx context.Context, arg InsertCheckpointParams) (BalanceCheckpoint, error) {
+	row := q.db.QueryRow(ctx, insertCheckpoint,
+		arg.ID,
+		arg.AccountID,
+		arg.AsOfCreatedAt,
+		arg.AsOfEntryID,
+		arg.BalanceMinor,
+		arg.EntryCount,
+	)
+	var i BalanceCheckpoint
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AsOfCreatedAt,
+		&i.AsOfEntryID,
+		&i.BalanceMinor,
+		&i.EntryCount,
+		&i.VerifiedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const latestEntry = `-- name: LatestEntry :one
+SELECT id, created_at FROM entries
+WHERE account_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestEntryRow struct {
+	ID        string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LatestEntry(ctx context.Context, accountID string) (LatestEntryRow, error) {
+	row := q.db.QueryRow(ctx, latestEntry, accountID)
+	var i LatestEntryRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
+	return i, err
+}
+
 const lockAccount = `-- name: LockAccount :one
 SELECT id, tenant_id, owner_ref, account_type, currency, status, created_at, updated_at, version FROM accounts WHERE id = $1 FOR UPDATE
 `
@@ -129,4 +272,25 @@ func (q *Queries) LockAccount(ctx context.Context, id string) (Account, error) {
 		&i.Version,
 	)
 	return i, err
+}
+
+const sumEntriesAfter = `-- name: SumEntriesAfter :one
+SELECT COALESCE(SUM(delta_minor), 0)::bigint AS total
+FROM entries
+WHERE account_id = $1
+  AND (created_at > $2
+       OR (created_at = $2 AND id > $3))
+`
+
+type SumEntriesAfterParams struct {
+	AccountID     string
+	AsOfCreatedAt pgtype.Timestamptz
+	AsOfEntryID   string
+}
+
+func (q *Queries) SumEntriesAfter(ctx context.Context, arg SumEntriesAfterParams) (int64, error) {
+	row := q.db.QueryRow(ctx, sumEntriesAfter, arg.AccountID, arg.AsOfCreatedAt, arg.AsOfEntryID)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
 }

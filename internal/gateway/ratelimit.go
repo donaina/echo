@@ -50,15 +50,22 @@ redis.call('PEXPIRE', key, math.ceil(burst / rate * 1000) + 1000)
 return allowed and 1 or 0
 `)
 
-// Limiter applies the classes in Redis.
+// Limiter applies the classes in Redis. Scale multiplies every class, which
+// exists for load and chaos runs: a rig hammering the API from one address
+// would otherwise meet the limits that protect it in production. It is 1
+// everywhere except a load run.
 type Limiter struct {
 	rdb    *redis.Client
 	logger *slog.Logger
+	scale  float64
 }
 
 // NewLimiter returns a Limiter over rdb.
-func NewLimiter(rdb *redis.Client, logger *slog.Logger) *Limiter {
-	return &Limiter{rdb: rdb, logger: logger}
+func NewLimiter(rdb *redis.Client, logger *slog.Logger, scale float64) *Limiter {
+	if scale <= 0 {
+		scale = 1
+	}
+	return &Limiter{rdb: rdb, logger: logger, scale: scale}
 }
 
 // Allow reports whether principal may make one more request in class. When
@@ -70,11 +77,12 @@ func (l *Limiter) Allow(ctx context.Context, class, principal string) (bool, tim
 	if !ok {
 		c = classes["default"]
 	}
-	rate := float64(c.limit) / c.window.Seconds()
+	rate := float64(c.limit) / c.window.Seconds() * l.scale
+	burst := float64(c.burst) * l.scale
 	key := fmt.Sprintf("gateway:rl:%s:%s", class, principal)
 
 	res, err := tokenBucket.Run(ctx, l.rdb, []string{key},
-		rate, c.burst, time.Now().UnixMilli()).Int()
+		rate, burst, time.Now().UnixMilli()).Int()
 	if err != nil {
 		l.logger.WarnContext(ctx, "rate limiter unavailable, allowing request", "err", err)
 		return true, 0, nil

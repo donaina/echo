@@ -20,6 +20,17 @@ type Account struct {
 	Version     int64
 }
 
+type BalanceCheckpoint struct {
+	ID            string
+	AccountID     string
+	AsOfCreatedAt pgtype.Timestamptz
+	AsOfEntryID   string
+	BalanceMinor  int64
+	EntryCount    int64
+	VerifiedAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type Entry struct {
 	ID            string
 	TenantID      string

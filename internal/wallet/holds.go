@@ -255,7 +255,8 @@ func (s *Store) Available(ctx context.Context, accountID string) (ledger.AmountM
 }
 
 func availableIn(ctx context.Context, q *walletdb.Queries, accountID string) (int64, error) {
-	balance, err := q.GetAccountBalance(ctx, accountID)
+	// The same derivation the read path uses: checkpoint plus what follows it.
+	balance, err := balanceFrom(ctx, q, accountID)
 	if err != nil {
 		return 0, err
 	}
@@ -263,7 +264,7 @@ func availableIn(ctx context.Context, q *walletdb.Queries, accountID string) (in
 	if err != nil {
 		return 0, err
 	}
-	return balance - holds, nil
+	return int64(balance) - holds, nil
 }
 
 func holdFromRow(h walletdb.Hold) ledger.Hold {

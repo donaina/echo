@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/redis/go-redis/v9"
@@ -65,6 +66,14 @@ func run() error {
 	}
 	jwksURL := r.String("GATEWAY_JWKS_URL", authURL.String()+"/auth/.well-known/jwks.json")
 	redisURL := r.Required("GATEWAY_REDIS_URL")
+	scale := 1.0
+	if raw := r.String("GATEWAY_RATE_LIMIT_SCALE", ""); raw != "" {
+		parsed, err := strconv.ParseFloat(raw, 64)
+		if err != nil || parsed <= 0 {
+			return fmt.Errorf("GATEWAY_RATE_LIMIT_SCALE must be a positive number, got %q", raw)
+		}
+		scale = parsed
+	}
 	signingKey := r.Required("GATEWAY_SIGNING_KEY_FILE")
 	if err := r.Err(); err != nil {
 		return err
@@ -120,7 +129,7 @@ func run() error {
 		Notification: notificationURL,
 		Webhook:      webhookURL,
 		Verifier:     gateway.NewVerifier(jwksURL, nil),
-		Limiter:      gateway.NewLimiter(rdb, logger),
+		Limiter:      gateway.NewLimiter(rdb, logger, scale),
 		Denylist:     gateway.NewDenylist(rdb),
 		Signer:       caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
 		Logger:       logger,

@@ -119,9 +119,15 @@ func run() error {
 	idemStore := idempotency.NewStore(pool)
 	internal := wallet.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger))
 
-	// Two housekeeping loops: expired idempotency keys, and holds whose saga
-	// died. Both are safety nets, not the primary path.
-	go sweep(ctx, logger, store, idemStore)
+	// Housekeeping: expired idempotency keys, holds whose saga died, the
+	// checkpoints derivation uses, and the integrity job that deletes a
+	// checkpoint that disagrees with the entries.
+	checkpointEvery := r.Duration("WALLET_CHECKPOINT_INTERVAL", 10*time.Minute)
+	integrityEvery := r.Duration("WALLET_INTEGRITY_INTERVAL", time.Hour)
+	if err := r.Err(); err != nil {
+		return err
+	}
+	go sweep(ctx, logger, store, idemStore, checkpointEvery, integrityEvery)
 
 	srv := httpserver.New(httpserver.Options{
 		Service:         "wallet",
@@ -141,14 +147,20 @@ func run() error {
 	return srv.Run(ctx)
 }
 
-func sweep(ctx context.Context, logger *slog.Logger, store *wallet.Store, keys *idempotency.Store) {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
+func sweep(ctx context.Context, logger *slog.Logger, store *wallet.Store, keys *idempotency.Store,
+	checkpointEvery, integrityEvery time.Duration) {
+	minute := time.NewTicker(time.Minute)
+	defer minute.Stop()
+	checkpoints := time.NewTicker(checkpointEvery)
+	defer checkpoints.Stop()
+	integrity := time.NewTicker(integrityEvery)
+	defer integrity.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-minute.C:
 			if n, err := store.ExpireHolds(ctx); err != nil {
 				logger.Warn("expire holds", "err", err)
 			} else if n > 0 {
@@ -156,6 +168,22 @@ func sweep(ctx context.Context, logger *slog.Logger, store *wallet.Store, keys *
 			}
 			if _, err := keys.Sweep(ctx); err != nil {
 				logger.Warn("sweep idempotency keys", "err", err)
+			}
+		case <-checkpoints.C:
+			// A checkpoint is a cache with an expiry: refresh it before the
+			// lag it covers grows the derivation cost back up.
+			n, err := store.CheckpointDue(ctx, checkpointEvery, 200)
+			if err != nil {
+				logger.Warn("create checkpoints", "err", err)
+			} else if n > 0 {
+				logger.Info("checkpoints written", "count", n)
+			}
+		case <-integrity.C:
+			checked, breaks, err := store.IntegritySweep(ctx, 200)
+			if err != nil {
+				logger.Warn("integrity sweep", "err", err)
+			} else {
+				logger.Info("integrity sweep", "checked", checked, "breaks", breaks)
 			}
 		}
 	}

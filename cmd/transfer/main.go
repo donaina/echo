@@ -143,6 +143,7 @@ func run() error {
 	store := transfer.NewStore(pool)
 	orchestrator := transfer.NewOrchestrator(store, wallet, transfer.NewStubDestination(), logger)
 	go orchestrator.Run(ctx)
+	go store.ReportStates(ctx, 15*time.Second)
 
 	idemStore := idempotency.NewStore(pool)
 	svc := transfer.NewService(store, orchestrator.Wake)

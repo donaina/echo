@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -273,4 +274,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Catalogued lists the event types a partner may subscribe to, sorted. It is
+// read by the contract test that keeps this list and the events document in
+// step.
+func Catalogued() []string {
+	out := make([]string, 0, len(catalogued))
+	for t := range catalogued {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
 }

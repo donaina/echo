@@ -254,3 +254,32 @@ func (q *Queries) RetrySaga(ctx context.Context, arg RetrySagaParams) (int64, er
 	}
 	return result.RowsAffected(), nil
 }
+
+const sagaStates = `-- name: SagaStates :many
+SELECT state, count(*)::bigint AS total FROM transfer_sagas GROUP BY state
+`
+
+type SagaStatesRow struct {
+	State string
+	Total int64
+}
+
+func (q *Queries) SagaStates(ctx context.Context) ([]SagaStatesRow, error) {
+	rows, err := q.db.Query(ctx, sagaStates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SagaStatesRow
+	for rows.Next() {
+		var i SagaStatesRow
+		if err := rows.Scan(&i.State, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
