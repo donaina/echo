@@ -131,6 +131,7 @@ up: infra build migrate
 		url="postgres://echo_$${s}_app:echo_$${s}@localhost:5432/echo_$${s}?sslmode=disable"; \
 		nohup env "$$(echo $$s | tr '[:lower:]' '[:upper:]')_DATABASE_URL=$$url" \
 			WALLET_INTERNAL_ADDR="$${WALLET_INTERNAL_ADDR:-:8182}" \
+			CORE_MODE="$${CORE_MODE:-mock}" \
 			WALLET_TRUST_DIR="$${WALLET_TRUST_DIR:-secrets/trust}" \
 			WALLET_URL="$${WALLET_URL:-http://localhost:8182}" \
 			TRANSFER_INTERNAL_ADDR="$${TRANSFER_INTERNAL_ADDR:-:8183}" \
@@ -154,6 +155,16 @@ up: infra build migrate
 			GATEWAY_TRANSFER_URL="$${GATEWAY_TRANSFER_URL:-http://localhost:8183}" \
 			GATEWAY_NOTIFICATION_URL="$${GATEWAY_NOTIFICATION_URL:-http://localhost:8084}" \
 			GATEWAY_WEBHOOK_URL="$${GATEWAY_WEBHOOK_URL:-http://localhost:8085}" \
+			GATEWAY_RECON_URL="$${GATEWAY_RECON_URL:-http://localhost:8086}" \
+			RECON_SIGNING_KEY_FILE="$${RECON_SIGNING_KEY_FILE:-secrets/caller/recon.pem}" \
+			RECON_TRUST_DIR="$${RECON_TRUST_DIR:-secrets/trust}" \
+			RECON_CORE_STATEMENT_URL="$${RECON_CORE_STATEMENT_URL:-}" \
+			RECON_MOCK_DROP_REFERENCES="$${RECON_MOCK_DROP_REFERENCES:-}" \
+			CORE_TOKEN="$${CORE_TOKEN:-}" \
+			RECON_CURRENCY="$${RECON_CURRENCY:-NGN}" \
+			RECON_DAILY_HOUR="$${RECON_DAILY_HOUR:-23}" \
+			RECON_INTRADAY_INTERVAL="$${RECON_INTRADAY_INTERVAL:-15m}" \
+			RECON_HIGH_VALUE_MINOR="$${RECON_HIGH_VALUE_MINOR:-1000000}" \
 			GATEWAY_REDIS_URL="$${GATEWAY_REDIS_URL:-redis://localhost:6379}" \
 			GATEWAY_RATE_LIMIT_SCALE="$${GATEWAY_RATE_LIMIT_SCALE:-1}" \
 			GATEWAY_SIGNING_KEY_FILE="$${GATEWAY_SIGNING_KEY_FILE:-secrets/caller/gateway.pem}" \

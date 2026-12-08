@@ -5,18 +5,22 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	reconmigrations "github.com/donaina/echo/db/recon"
+	"github.com/donaina/echo/internal/platform/caller"
 	"github.com/donaina/echo/internal/platform/config"
 	"github.com/donaina/echo/internal/platform/httpserver"
+	"github.com/donaina/echo/internal/platform/keys"
 	"github.com/donaina/echo/internal/platform/logging"
 	"github.com/donaina/echo/internal/platform/migrate"
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
+	"github.com/donaina/echo/internal/recon"
 )
 
 // version is stamped at build time:
@@ -70,10 +74,68 @@ func run() error {
 		return nil
 	}
 
-	// A service refuses to serve a database older than the code it ships with.
 	if err := migrate.EnsureCurrent(ctx, pool, reconmigrations.Migrations); err != nil {
 		return err
 	}
+
+	signingKey := r.Required("RECON_SIGNING_KEY_FILE")
+	trustDir := r.Required("RECON_TRUST_DIR")
+	walletURL := r.Required("WALLET_URL")
+	statementURL := r.String("RECON_CORE_STATEMENT_URL", "")
+	mockDrop := r.String("RECON_MOCK_DROP_REFERENCES", "")
+	coreToken := r.String("CORE_TOKEN", "")
+	currency := r.String("RECON_CURRENCY", "NGN")
+	dailyHour := r.Int("RECON_DAILY_HOUR", 23)
+	intradayEvery := r.Duration("RECON_INTRADAY_INTERVAL", 15*time.Minute)
+	highValue := r.Int("RECON_HIGH_VALUE_MINOR", 1_000_000)
+	if err := r.Err(); err != nil {
+		return err
+	}
+
+	pair, err := keys.LoadPrivate(signingKey)
+	if err != nil {
+		return err
+	}
+	signer := caller.NewSigner("recon", pair.Private, caller.DefaultTTL)
+	trusted, err := keys.LoadPublicDir(trustDir)
+	if err != nil {
+		return err
+	}
+	verifier := caller.NewVerifier(trusted)
+
+	payments, err := recon.NewWalletClient(walletURL, signer)
+	if err != nil {
+		return err
+	}
+	var statement recon.Statement
+	if statementURL == "" {
+		// No core configured: the local stack reconciles against a mock that
+		// mirrors the postings, so a clean day has no breaks.
+		logger.Warn("RECON_CORE_STATEMENT_URL is empty: using the mock statement source")
+		mock := recon.NewMockStatement(payments)
+		if mockDrop != "" {
+			// A game day: the mock core "loses" the references named here, so
+			// the next run finds a real break.
+			mock.Drop(strings.Split(mockDrop, ",")...)
+			logger.Warn("mock core is dropping references", "patterns", mockDrop)
+		}
+		statement = mock
+	} else {
+		statement, err = recon.NewHTTPStatement(statementURL, coreToken)
+		if err != nil {
+			return err
+		}
+	}
+
+	store := recon.NewStore(pool)
+	svc := recon.NewService(store, payments, statement)
+
+	scheduler := recon.NewScheduler(svc, logger)
+	scheduler.Currency = currency
+	scheduler.DailyHourUTC = dailyHour
+	scheduler.IntradayEvery = intradayEvery
+	scheduler.HighValueMinor = int64(highValue)
+	go scheduler.Run(ctx)
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{
 		Service: "recon",
@@ -99,7 +161,7 @@ func run() error {
 		Service:         "recon",
 		Addr:            cfg.HTTPAddr,
 		MetricsAddr:     cfg.MetricsAddr,
-		Handler:         http.NewServeMux(),
+		Handler:         recon.NewHandler(svc, verifier),
 		Logger:          logger,
 		Probes:          probes,
 		Metrics:         tel.Metrics,
@@ -107,6 +169,7 @@ func run() error {
 		DrainDelay:      cfg.DrainDelay,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	})
-	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
+	logger.Info("starting", "addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr,
+		"daily_hour_utc", dailyHour, "intraday", intradayEvery.String())
 	return srv.Run(ctx)
 }

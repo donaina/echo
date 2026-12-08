@@ -34,6 +34,7 @@ type Config struct {
 	Transfer     *url.URL
 	Notification *url.URL
 	Webhook      *url.URL
+	Recon        *url.URL
 
 	Verifier *Verifier
 	Limiter  *Limiter
@@ -86,6 +87,7 @@ func New(cfg Config) *Gateway {
 	g.authed("GET /v1/wallets/{id}", cfg.Wallet, "/wallets/{id}", "wallet:read", nil)
 	g.authed("GET /v1/wallets/{id}/entries", cfg.Wallet, "/wallets/{id}/entries", "wallet:read", nil)
 	g.authed("POST /v1/wallets/{id}/fund", cfg.Wallet, "/wallets/{id}/fund", "wallet:write", []string{"wallet:write"})
+	g.authed("POST /v1/accounts/{id}/mapping", cfg.Wallet, "/accounts/{id}/mapping", "wallet:write", []string{"wallet:write"})
 	g.authed("POST /v1/wallets/{id}/withdraw", cfg.Wallet, "/wallets/{id}/withdraw", "wallet:write", nil)
 	g.authed("POST /v1/transfers/internal", cfg.Wallet, "/transfers/internal", "transfer:create", []string{"transfer:create"})
 	g.authed("POST /v1/transfers", cfg.Transfer, "/transfers", "transfer:create", []string{"transfer:create"})
@@ -95,6 +97,17 @@ func New(cfg Config) *Gateway {
 	g.authed("GET /v1/webhooks/subscriptions", cfg.Webhook, "/webhooks/subscriptions", "default", nil)
 	g.authed("POST /v1/webhooks/subscriptions/{id}/replay", cfg.Webhook, "/webhooks/subscriptions/{id}/replay", "default", []string{"command:execute"})
 	g.authed("POST /v1/webhooks/subscriptions/{id}/disable", cfg.Webhook, "/webhooks/subscriptions/{id}/disable", "default", []string{"command:execute"})
+
+	// Reconciliation is an operator surface: reading it needs recon:read,
+	// changing a break needs recon:resolve.
+	g.authed("GET /v1/recon/runs", cfg.Recon, "/recon/runs", "default", []string{"recon:read"})
+	g.authed("GET /v1/recon/runs/{id}", cfg.Recon, "/recon/runs/{id}", "default", []string{"recon:read"})
+	g.authed("POST /v1/recon/runs", cfg.Recon, "/recon/runs", "default", []string{"recon:resolve"})
+	g.authed("GET /v1/recon/breaks", cfg.Recon, "/recon/breaks", "default", []string{"recon:read"})
+	g.authed("GET /v1/recon/breaks/{id}", cfg.Recon, "/recon/breaks/{id}", "default", []string{"recon:read"})
+	g.authed("POST /v1/recon/breaks/{id}/assign", cfg.Recon, "/recon/breaks/{id}/assign", "default", []string{"recon:resolve"})
+	g.authed("POST /v1/recon/breaks/{id}/resolve", cfg.Recon, "/recon/breaks/{id}/resolve", "default", []string{"recon:resolve"})
+	g.authed("POST /v1/recon/breaks/{id}/note", cfg.Recon, "/recon/breaks/{id}/note", "default", []string{"recon:resolve"})
 
 	// Everything else is not part of the API.
 	g.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

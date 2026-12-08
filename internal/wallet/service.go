@@ -181,6 +181,82 @@ func (s *Service) Reverse(ctx context.Context, actor Actor, transactionID, reaso
 	return s.store.Reverse(ctx, actor, id, correlationID, strings.TrimSpace(reason), time.Now().UTC())
 }
 
+// Mapping is an account's link to the core banking system.
+type Mapping struct {
+	PaymentsAccountID string
+	CoreAccountRef    string
+	CoreProduct       string
+	Status            string
+}
+
+// SetMapping records the core account a payments account posts against. It is
+// onboarding data, so it is an operator action.
+func (s *Service) SetMapping(ctx context.Context, actor Actor, accountID, coreRef, product string) (Mapping, error) {
+	id, err := requireID("account_id", accountID)
+	if err != nil {
+		return Mapping{}, err
+	}
+	if strings.TrimSpace(coreRef) == "" {
+		return Mapping{}, validation("core_account_ref", "must not be empty")
+	}
+	if !actor.Has("wallet:write") {
+		return Mapping{}, apperr.New(apperr.Forbidden, "mapping an account requires wallet:write")
+	}
+	acc, err := s.store.Account(ctx, id)
+	if err != nil {
+		return Mapping{}, err
+	}
+	if err := Authorize(actor, acc, NeedFund); err != nil {
+		return Mapping{}, err
+	}
+	row, err := s.store.UpsertMapping(ctx, id, strings.TrimSpace(coreRef), strings.TrimSpace(product))
+	if err != nil {
+		return Mapping{}, err
+	}
+	return Mapping{
+		PaymentsAccountID: row.PaymentsAccountID, CoreAccountRef: row.CoreAccountRef,
+		CoreProduct: row.CoreProduct, Status: row.Status,
+	}, nil
+}
+
+// PostingView is one posting as reconciliation reads it.
+type PostingView struct {
+	ID              string
+	ReferenceNumber string
+	TransactionID   string
+	OperationType   string
+	AccountID       string
+	AmountMinor     int64
+	Currency        string
+	ValueDate       time.Time
+	Status          string
+	CoreRef         *string
+}
+
+// Postings returns the postings for a date range: the movement the core must
+// have booked. Reconciliation reads this instead of the entries, because the
+// posting is what the core was asked for.
+func (s *Service) Postings(ctx context.Context, actor Actor, from, to time.Time, currency string) ([]PostingView, error) {
+	if !actor.Has("wallet:read") {
+		return nil, apperr.New(apperr.Forbidden, "reading postings requires wallet:read")
+	}
+	if !ledger.ValidCurrency(currency) {
+		return nil, validation("currency", "must be a three-letter ISO 4217 code")
+	}
+	if to.Before(from) {
+		return nil, validation("to", "must not be before from")
+	}
+	rows, err := s.store.PostingsBetween(ctx, from, to, currency)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PostingView, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, PostingView(p))
+	}
+	return out, nil
+}
+
 // Wallet returns a customer wallet and its derived balances. A system account
 // is not a wallet and does not exist to this service's callers.
 func (s *Service) Wallet(ctx context.Context, actor Actor, id string) (WalletView, error) {

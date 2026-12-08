@@ -1,0 +1,80 @@
+-- name: CreatePosting :one
+INSERT INTO postings (
+    id, transaction_id, tenant_id, operation_type, account_id, core_account_ref,
+    amount_minor, currency, value_date, reference_number, status, next_attempt_at, last_error
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+          now() + sqlc.arg(delay_seconds)::bigint * interval '1 second', $12)
+RETURNING *;
+
+-- name: GetAccountMapping :one
+SELECT * FROM account_mappings
+WHERE payments_account_id = $1 AND status = 'active';
+
+-- name: UpsertAccountMapping :one
+INSERT INTO account_mappings (payments_account_id, core_account_ref, core_product)
+VALUES ($1, $2, $3)
+ON CONFLICT (payments_account_id) DO UPDATE
+SET core_account_ref = EXCLUDED.core_account_ref,
+    core_product = EXCLUDED.core_product,
+    status = 'active'
+RETURNING *;
+
+-- name: DuePostings :many
+WITH due AS (
+    SELECT id FROM postings
+    WHERE status IN ('pending', 'unknown', 'blocked') AND next_attempt_at <= now()
+    ORDER BY next_attempt_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE postings p
+SET attempts = p.attempts + 1, updated_at = now()
+FROM due
+WHERE p.id = due.id
+RETURNING p.*;
+
+-- name: MarkPosted :exec
+UPDATE postings
+SET status = 'posted', core_ref = $2, last_error = NULL, updated_at = now()
+WHERE id = $1;
+
+-- name: MarkRejected :exec
+UPDATE postings
+SET status = sqlc.arg(new_status), core_ref = sqlc.arg(core_ref), last_error = sqlc.arg(last_error),
+    updated_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: MarkUnknown :exec
+UPDATE postings
+SET status = 'unknown', last_error = $2, updated_at = now(),
+    next_attempt_at = now() + $3::bigint * interval '1 second'
+WHERE id = $1;
+
+-- name: RetryPosting :exec
+UPDATE postings
+SET last_error = $2, updated_at = now(),
+    next_attempt_at = now() + $3::bigint * interval '1 second'
+WHERE id = $1;
+
+-- name: MarkBlocked :exec
+UPDATE postings
+SET status = 'blocked', last_error = $2, updated_at = now(),
+    next_attempt_at = now() + $3::bigint * interval '1 second'
+WHERE id = $1;
+
+-- name: MarkResolved :exec
+UPDATE postings
+SET status = sqlc.arg(new_status), core_ref = NULLIF(sqlc.arg(core_ref)::text, ''),
+    last_error = NULL, updated_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: UpdateAccountStatus :exec
+UPDATE accounts SET status = $2, updated_at = now(), version = version + 1 WHERE id = $1;
+
+-- name: PostingsBetween :many
+SELECT * FROM postings
+WHERE value_date BETWEEN sqlc.arg(from_date) AND sqlc.arg(to_date) AND currency = sqlc.arg(currency)
+ORDER BY created_at, id;
+
+-- name: PostingByReference :one
+SELECT * FROM postings WHERE reference_number = $1;

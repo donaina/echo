@@ -20,6 +20,14 @@ type Account struct {
 	Version     int64
 }
 
+type AccountMapping struct {
+	PaymentsAccountID string
+	CoreAccountRef    string
+	CoreProduct       string
+	Status            string
+	CreatedAt         pgtype.Timestamptz
+}
+
 type BalanceCheckpoint struct {
 	ID            string
 	AccountID     string
@@ -67,6 +75,26 @@ type IdempotencyKey struct {
 	ResourceID         *string
 	CreatedAt          pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+}
+
+type Posting struct {
+	ID              string
+	TransactionID   string
+	TenantID        string
+	OperationType   string
+	AccountID       string
+	CoreAccountRef  string
+	AmountMinor     int64
+	Currency        string
+	ValueDate       pgtype.Date
+	ReferenceNumber string
+	Status          string
+	Attempts        int32
+	NextAttemptAt   pgtype.Timestamptz
+	CoreRef         *string
+	LastError       *string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type Transaction struct {

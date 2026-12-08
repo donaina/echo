@@ -31,6 +31,8 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	mux.Handle("POST /wallets/{id}/withdraw", money(http.HandlerFunc(h.withdraw)))
 	mux.Handle("POST /transfers/internal", money(http.HandlerFunc(h.transfer)))
 	mux.Handle("GET /wallets/{id}", guard(http.HandlerFunc(h.wallet)))
+	mux.Handle("POST /accounts/{id}/mapping", guard(http.HandlerFunc(h.setMapping)))
+	mux.Handle("GET /postings", guard(http.HandlerFunc(h.postings)))
 	mux.Handle("GET /wallets/{id}/entries", guard(http.HandlerFunc(h.entries)))
 	mux.Handle("POST /holds", guard(http.HandlerFunc(h.placeHold)))
 	mux.Handle("POST /holds/{id}/capture", guard(http.HandlerFunc(h.capture)))
@@ -204,6 +206,59 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) {
 		NextCursor: page.NextCursor,
 		HasMore:    page.HasMore,
 	})
+}
+
+type mappingRequest struct {
+	CoreAccountRef string `json:"core_account_ref"`
+	CoreProduct    string `json:"core_product"`
+}
+
+func (h *handler) setMapping(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[mappingRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	m, err := h.svc.SetMapping(r.Context(), actor(r), r.PathValue("id"), req.CoreAccountRef, req.CoreProduct)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"payments_account_id": m.PaymentsAccountID,
+		"core_account_ref":    m.CoreAccountRef,
+		"core_product":        m.CoreProduct,
+		"status":              m.Status,
+	})
+}
+
+func (h *handler) postings(w http.ResponseWriter, r *http.Request) {
+	from, err := time.Parse("2006-01-02", r.URL.Query().Get("from"))
+	if err != nil {
+		apperr.Write(w, r, validation("from", "must be YYYY-MM-DD"))
+		return
+	}
+	to, err := time.Parse("2006-01-02", r.URL.Query().Get("to"))
+	if err != nil {
+		apperr.Write(w, r, validation("to", "must be YYYY-MM-DD"))
+		return
+	}
+	rows, err := h.svc.Postings(r.Context(), actor(r), from, to, r.URL.Query().Get("currency"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, p := range rows {
+		items = append(items, map[string]any{
+			"id": p.ID, "reference_number": p.ReferenceNumber,
+			"transaction_id": p.TransactionID, "operation_type": p.OperationType,
+			"account_id": p.AccountID, "amount_minor": p.AmountMinor,
+			"currency": p.Currency, "value_date": p.ValueDate.Format("2006-01-02"),
+			"status": p.Status, "core_ref": p.CoreRef,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 type holdRequest struct {

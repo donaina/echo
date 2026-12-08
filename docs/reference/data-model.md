@@ -51,8 +51,8 @@ from identity into money, and the wallet treats it as opaque.
 | `holds` | `id`, `account_id`, `amount_minor`, `status`, `expires_at`, `transaction_id` | Lifecycle in `ledger-model.md` |
 | `balance_checkpoints` | `account_id`, `as_of_entry_id`, `balance_minor` | Verified cache; deletable |
 | `idempotency_keys` | `scope`, `idempotency_key` (unique together), `request_fingerprint`, `status` | Pruned 24h + retry window |
-| `postings` | `transaction_id`, `reference_number` (unique), `status`, `attempts`, `core_ref` | One per transaction that must post |
-| `account_mappings` | `payments_account_id`, `core_account_ref`, `core_product`, `status` | One per account that posts |
+| `postings` | `transaction_id`, `reference_number` (unique), `status`, `attempts`, `core_ref`, `value_date` | One per funding or withdrawal; funding/withdrawal only |
+| `account_mappings` | `payments_account_id`, `core_account_ref`, `core_product`, `status` | Onboarding data; an unmapped account's postings block, never guess |
 | `outbox` | `aggregate_type`, `aggregate_id`, `event_type`, `payload`, `published_at` | Pruned 7 days after publish |
 
 Indexes that matter:
