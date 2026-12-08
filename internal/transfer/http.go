@@ -110,6 +110,8 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	}
 	mux.Handle("POST /transfers", money(http.HandlerFunc(h.create)))
 	mux.Handle("GET /transfers/{id}", guard(http.HandlerFunc(h.get)))
+	mux.Handle("POST /commands/dispute/register", money(http.HandlerFunc(h.registerDispute)))
+	mux.Handle("GET /disputes/{id}", guard(http.HandlerFunc(h.getDispute)))
 	if rail != nil {
 		// The switch is not a platform service: it presents the rail
 		// credential, not a signed caller assertion.
@@ -136,6 +138,50 @@ func requireScope(scope string, next http.Handler) http.Handler {
 
 type handler struct {
 	svc *Service
+}
+
+type disputeRequest struct {
+	CaseRef        string   `json:"case_ref"`
+	UserID         string   `json:"user_id"`
+	Reason         string   `json:"reason"`
+	TransactionIDs []string `json:"transaction_ids"`
+}
+
+func (h *handler) registerDispute(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[disputeRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	id, _ := caller.From(r.Context())
+	dispute, err := h.svc.RegisterDispute(r.Context(), id, req.CaseRef, req.UserID, req.Reason, req.TransactionIDs)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, disputeBody(dispute))
+}
+
+func (h *handler) getDispute(w http.ResponseWriter, r *http.Request) {
+	id, _ := caller.From(r.Context())
+	if !id.Has("command:execute") {
+		apperr.Write(w, r, apperr.New(apperr.Forbidden, "reading a dispute requires command:execute"))
+		return
+	}
+	dispute, err := h.svc.store.Dispute(r.Context(), r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, apperr.New(apperr.NotFound, "no such dispute"))
+		return
+	}
+	writeJSON(w, http.StatusOK, disputeBody(dispute))
+}
+
+func disputeBody(d Dispute) map[string]any {
+	return map[string]any{
+		"id": d.ID, "case_ref": d.CaseRef, "user_id": d.UserID,
+		"transaction_ids": d.TransactionIDs, "reason": d.Reason,
+		"status": d.Status, "opened_by": d.OpenedBy, "created_at": d.CreatedAt,
+	}
 }
 
 type createRequest struct {

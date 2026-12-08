@@ -23,5 +23,5 @@ WHERE account_id = $1 AND status = 'open';
 -- name: ExpireHolds :many
 UPDATE holds
 SET status = 'expired', updated_at = now()
-WHERE status = 'open' AND expires_at <= now()
+WHERE status = 'open' AND kind = 'saga' AND expires_at <= now()
 RETURNING id, account_id;

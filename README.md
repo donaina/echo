@@ -8,10 +8,10 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 `dev-marker/payments` teaching codebase, but every decision here is made again and
 written down.
 
-> **Status: Stages 0–8.** Everything through core posting, plus the rail: name
-> enquiry, outbound transfers through the saga, deduplicated inbound credits, sessions
-> with a cut-off, settlement cycles, and a critical break when the switch and the
-> ledger disagree.
+> **Status: Stages 0–9 (code).** Everything through the rail, plus the back-office
+> hub: an event feed projection, four commands (review hold, release, dispute,
+> statement) with audit, and a recorded threat model. The pilot's process work — pen
+> test, restore drill, go/no-go — is named in Stage 9 and is not code.
 >
 > **Everything is reached through the gateway on 8080.** The wallet and transfer
 > services listen on internal ports and accept only a signed caller assertion. The

@@ -14,7 +14,7 @@ import (
 const createHold = `-- name: CreateHold :one
 INSERT INTO holds (id, tenant_id, account_id, amount_minor, currency, reference, created_by, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at
+RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind
 `
 
 type CreateHoldParams struct {
@@ -53,6 +53,7 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -60,7 +61,7 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 const expireHolds = `-- name: ExpireHolds :many
 UPDATE holds
 SET status = 'expired', updated_at = now()
-WHERE status = 'open' AND expires_at <= now()
+WHERE status = 'open' AND kind = 'saga' AND expires_at <= now()
 RETURNING id, account_id
 `
 
@@ -90,7 +91,7 @@ func (q *Queries) ExpireHolds(ctx context.Context) ([]ExpireHoldsRow, error) {
 }
 
 const getHold = `-- name: GetHold :one
-SELECT id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at FROM holds WHERE id = $1
+SELECT id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind FROM holds WHERE id = $1
 `
 
 func (q *Queries) GetHold(ctx context.Context, id string) (Hold, error) {
@@ -109,12 +110,13 @@ func (q *Queries) GetHold(ctx context.Context, id string) (Hold, error) {
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const lockHold = `-- name: LockHold :one
-SELECT id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at FROM holds WHERE id = $1 FOR UPDATE
+SELECT id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind FROM holds WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockHold(ctx context.Context, id string) (Hold, error) {
@@ -133,6 +135,7 @@ func (q *Queries) LockHold(ctx context.Context, id string) (Hold, error) {
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -154,7 +157,7 @@ const settleHold = `-- name: SettleHold :one
 UPDATE holds
 SET status = $2, transaction_id = $3, updated_at = now()
 WHERE id = $1 AND status = 'open'
-RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at
+RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind
 `
 
 type SettleHoldParams struct {
@@ -179,6 +182,7 @@ func (q *Queries) SettleHold(ctx context.Context, arg SettleHoldParams) (Hold, e
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }

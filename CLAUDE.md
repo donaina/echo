@@ -13,7 +13,7 @@ Echo is a payments platform built one stage at a time. The documentation in `doc
 
 Read the constitution before changing anything that touches money.
 
-**Current state: Stages 0–8.** Every service, the ledger and money movement, identity and the edge, distribution, the assurance pass, core posting with reconciliation, and the rail: name enquiry, outbound transfers through the saga, deduplicated inbound credits, sessions with cut-offs, settlement cycles, and a critical break when the switch and the ledger disagree. Stage 9 is the hub, the pilot and hardening.
+**Current state: Stages 0–9 (the code half).** Eight services: the platform plus a `feed` projection service for the back office. Everything through the rail, plus the back-office hub: an event feed with an `as_of` watermark, four commands (review hold, release, dispute, statement) with audit rows, and the threat model in ADR 0010. The pilot itself — pen test, restore drill, go/no-go — is process, not code.
 
 ## Commands
 
@@ -60,6 +60,7 @@ Seven services in one module (`github.com/donaina/echo`), each with its own Post
 | `notification` | Email and SMS delivery state. |
 | `webhook` | Partner subscriptions, signed deliveries, replay. |
 | `recon` | Reconciliation runs and breaks. Owns no money movement. |
+| `feed` | The back office's projection of events. Owns nothing; rebuildable. |
 
 Services talk over the wire — HTTP, and gRPC where a contract justifies it — and over NATS JetStream. They never import each other.
 
@@ -97,6 +98,7 @@ These are the constitution's articles where they affect daily work:
 - **Posting**: `fund-wallet` and `withdraw-wallet` create a posting in the same transaction as their entries; internal transfers do not post. A posting sends a business operation (never GL legs), is retried until answered, enquired about when unknown, and blocks when the account has no core mapping. A core rejection freezes the account.
 - **Rail**: outbound goes through the saga with name enquiry before the hold; an unmapped switch code is `unknown`; a duplicate code is probable-duplicate and goes to enquiry. Inbound is deduped on `(session, direction, instruction)` and the wallet credit is idempotent on the instruction id — a duplicate delivery answers success and credits nothing. Never answer the switch with success for a credit that was not written.
 - **Reconciliation**: `recon` reads postings from the wallet over the wire and the statement from the core adapter; it owns breaks, not money. A break is resolved with an actor, a note and evidence, and never by editing a ledger.
+- **Commands**: the back office gets four, no more. Every command carries a reason, is attributed, is idempotent by its key, and writes an audit row. A review hold never expires and no automatic path may capture it; operators place holds, they never withdraw.
 - **Webhooks**: the partner gets the envelope verbatim, signed `t=...,v1=...`; a private or untrusted destination is refused at subscribe time and again at connect time. Secrets are encrypted at rest and returned once.
 - **Identity**: the gateway verifies access tokens against auth's JWKS and signs a 30-second caller assertion (`internal/platform/caller`); a service verifies it against `secrets/trust`-style public keys and decides ownership itself. Never trust `X-Echo-Caller` from a client, and never make an authorisation decision at the gateway that needs an account row — the wallet does that, under its lock.
 - **Scopes**: `wallet:read` means "read any wallet" and belongs to operators; a customer's access to their own wallet is ownership, not a scope. `wallet:internal` is the transfer service's, and the wallet still checks the subject against the account's owner.

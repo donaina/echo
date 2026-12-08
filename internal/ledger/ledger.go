@@ -175,6 +175,7 @@ type Hold struct {
 	Currency      string
 	Reference     string
 	CreatedBy     string
+	Kind          string // "saga" or "review"; a review hold never expires
 	Status        HoldStatus
 	TransactionID *string
 	ExpiresAt     time.Time

@@ -59,3 +59,13 @@ sql:
         out: "internal/recon/recondb"
         sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
+
+  - engine: "postgresql"
+    schema: "db/feed/migrations"
+    queries: "db/feed/queries"
+    gen:
+      go:
+        package: "feeddb"
+        out: "internal/feed/feeddb"
+        sql_package: "pgx/v5"
+        emit_pointers_for_null_types: true

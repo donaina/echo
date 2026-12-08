@@ -26,6 +26,14 @@ import (
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
+
+	statementsDir string
+}
+
+// WithStatementsDir sets where generated statements are written.
+func (s *Store) WithStatementsDir(dir string) *Store {
+	s.statementsDir = dir
+	return s
 }
 
 // NewStore returns a Store over pool.

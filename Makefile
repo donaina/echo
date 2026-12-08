@@ -5,8 +5,8 @@ GO      ?= go
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 
-SERVICES    := gateway auth wallet transfer notification webhook recon
-DB_SERVICES := auth wallet transfer notification webhook recon
+SERVICES    := gateway auth wallet transfer notification webhook recon feed
+DB_SERVICES := auth wallet transfer notification webhook recon feed
 RUN_DIR     := .run
 
 .PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
@@ -162,8 +162,10 @@ up: infra build migrate
 			GATEWAY_NOTIFICATION_URL="$${GATEWAY_NOTIFICATION_URL:-http://localhost:8084}" \
 			GATEWAY_WEBHOOK_URL="$${GATEWAY_WEBHOOK_URL:-http://localhost:8085}" \
 			GATEWAY_RECON_URL="$${GATEWAY_RECON_URL:-http://localhost:8086}" \
+			GATEWAY_FEED_URL="$${GATEWAY_FEED_URL:-http://localhost:8087}" \
 			RECON_SIGNING_KEY_FILE="$${RECON_SIGNING_KEY_FILE:-secrets/caller/recon.pem}" \
 			RECON_TRUST_DIR="$${RECON_TRUST_DIR:-secrets/trust}" \
+			FEED_TRUST_DIR="$${FEED_TRUST_DIR:-secrets/trust}" \
 			RECON_CORE_STATEMENT_URL="$${RECON_CORE_STATEMENT_URL:-}" \
 			RECON_TRANSFER_URL="$${RECON_TRANSFER_URL:-http://localhost:8183}" \
 			RECON_MOCK_DROP_REFERENCES="$${RECON_MOCK_DROP_REFERENCES:-}" \

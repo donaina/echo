@@ -8,6 +8,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditLog struct {
+	ID      string
+	Actor   string
+	Action  string
+	Subject string
+	Detail  []byte
+	At      pgtype.Timestamptz
+}
+
+type Dispute struct {
+	ID             string
+	TenantID       string
+	CaseRef        string
+	UserID         string
+	TransactionIds []string
+	Reason         string
+	Status         string
+	OpenedBy       string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type IdempotencyKey struct {
 	ID                 string
 	IdempotencyKey     string

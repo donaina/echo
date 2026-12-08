@@ -115,7 +115,8 @@ func run() error {
 
 	// The public port serves health and nothing else until Stage 4. The money
 	// API lives on the internal port, behind the service token.
-	store := wallet.NewStore(pool)
+	statementsDir := r.String("WALLET_STATEMENTS_DIR", ".run/statements")
+	store := wallet.NewStore(pool).WithStatementsDir(statementsDir)
 	svc := wallet.NewService(store)
 
 	// The core's edge. The mock is the local stack; the HTTP adapter speaks

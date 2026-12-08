@@ -27,6 +27,12 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 		return guard(next)
 	}
 	mux.Handle("POST /wallets", guard(http.HandlerFunc(h.create)))
+	// The back office's commands. They move no money and every one is
+	// audited; the review hold still takes the account lock like a saga hold.
+	mux.Handle("POST /commands/transfer/place-hold-for-review", money(http.HandlerFunc(h.placeReviewHold)))
+	mux.Handle("POST /commands/transfer/release-review-hold", money(http.HandlerFunc(h.releaseReviewHold)))
+	mux.Handle("POST /commands/statement/request", money(http.HandlerFunc(h.requestStatement)))
+	mux.Handle("GET /statements/{id}", guard(http.HandlerFunc(h.getStatement)))
 	mux.Handle("POST /wallets/{id}/fund", money(http.HandlerFunc(h.fund)))
 	mux.Handle("POST /wallets/{id}/withdraw", money(http.HandlerFunc(h.withdraw)))
 	mux.Handle("POST /transfers/internal", money(http.HandlerFunc(h.transfer)))
@@ -230,6 +236,97 @@ func (h *handler) railPosition(w http.ResponseWriter, r *http.Request) {
 		"date": from.Format("2006-01-02"), "currency": r.URL.Query().Get("currency"),
 		"net_minor": net,
 	})
+}
+
+type reviewHoldRequest struct {
+	AccountID   string `json:"account_id"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	Reference   string `json:"reference"`
+	Reason      string `json:"reason"`
+}
+
+type releaseReviewRequest struct {
+	HoldID string `json:"hold_id"`
+	Reason string `json:"reason"`
+}
+
+type statementRequest struct {
+	AccountID string `json:"account_id"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Reason    string `json:"reason"`
+}
+
+func (h *handler) placeReviewHold(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[reviewHoldRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	hold, err := h.svc.PlaceReviewHold(r.Context(), actor(r), ReviewHoldCommand(req))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, holdBody(hold))
+}
+
+func (h *handler) releaseReviewHold(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[releaseReviewRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	hold, err := h.svc.ReleaseReviewHold(r.Context(), actor(r), req.HoldID, req.Reason)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, holdBody(hold))
+}
+
+func (h *handler) requestStatement(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[statementRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	from, err := time.Parse("2006-01-02", req.From)
+	if err != nil {
+		apperr.Write(w, r, validation("from", "must be YYYY-MM-DD"))
+		return
+	}
+	to, err := time.Parse("2006-01-02", req.To)
+	if err != nil {
+		apperr.Write(w, r, validation("to", "must be YYYY-MM-DD"))
+		return
+	}
+	// The range is inclusive of the requested last day; internally it is an
+	// exclusive upper bound, and the response subtracts the day back.
+	statement, err := h.svc.RequestStatement(r.Context(), actor(r), req.AccountID, from, to.AddDate(0, 0, 1), req.Reason)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, statementBody(statement))
+}
+
+func (h *handler) getStatement(w http.ResponseWriter, r *http.Request) {
+	statement, err := h.svc.Statement(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, statementBody(statement))
+}
+
+func statementBody(s Statement) map[string]any {
+	return map[string]any{
+		"id": s.ID, "account_id": s.AccountID, "status": s.Status,
+		"from": s.From.Format("2006-01-02"), "to": s.To.AddDate(0, 0, -1).Format("2006-01-02"),
+		"totals": s.Totals,
+	}
 }
 
 type mappingRequest struct {

@@ -12,6 +12,7 @@ images arrive with the deployment stage.
 | Redis | 6379 | Rate limits and short-lived state only |
 | Wallet internal API | 8182 | Served by the wallet process, not by compose; a signed caller assertion is required |
 | Transfer internal API | 8183 | Served by the transfer process; same assertion; calls the wallet at `WALLET_URL` |
+| Feed service | 8087 | The back-office projection, served by the feed process |
 | Public API | 8080 | The gateway; every `/v1` route |
 
 Service ports are in `docs/reference/environments.md`.
