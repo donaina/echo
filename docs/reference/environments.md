@@ -59,6 +59,14 @@ webhook service encrypts signing secrets with `WEBHOOK_SECRET_KEY`; `make up` cr
 `secrets/webhook.key` on first run. `WEBHOOK_ALLOW_PRIVATE_HOSTS=127.0.0.1` exists so
 the demo can deliver to a local receiver and is empty in production.
 
+The wallet posts to the core through `CORE_MODE`: `mock` (the default, in-process)
+or `http`, which needs `CORE_URL` and optionally `CORE_TOKEN`. The mock answers
+posted, rejected or unknown on request, and the local stack's reconciliation reads a
+mock statement that mirrors the postings unless `RECON_MOCK_DROP_REFERENCES` names
+reference patterns to "lose". Reconciliation itself is configured by
+`RECON_DAILY_HOUR` (UTC, default 23), `RECON_INTRADAY_INTERVAL` (default 15m),
+`RECON_HIGH_VALUE_MINOR` and `RECON_CORE_STATEMENT_URL` (empty means the mock).
+
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local
 inspection; production exposes the gateway alone.

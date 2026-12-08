@@ -13,7 +13,7 @@ Echo is a payments platform built one stage at a time. The documentation in `doc
 
 Read the constitution before changing anything that touches money.
 
-**Current state: Stages 0–6.** Every service, the ledger and money movement, identity and the edge, distribution, and the assurance pass: the five test tiers, fuzzing, a load generator that asserts the books balance, a chaos game day, verified balance checkpoints, alerts and runbooks. Nothing new after this is a money feature: S7 and S8 connect the core and the rail.
+**Current state: Stages 0–7.** Every service, the ledger and money movement, identity and the edge, distribution, the assurance pass, and core posting: business operations reach the core through a retried posting worker, and `recon` matches them against the core's statement and owns the breaks. Stage 8 connects the rail.
 
 ## Commands
 
@@ -94,6 +94,8 @@ These are the constitution's articles where they affect daily work:
 - **Idempotency**: every HTTP money write is wrapped in `internal/platform/idempotency` and requires `Idempotency-Key`; holds, captures and reversals are idempotent by their own identity instead. A new money route without one of the two is a bug.
 - **Sagas**: the transfer service owns lifecycle state and no balance. Every step is safe to repeat, and a timeout from the remote destination is `Unknown` — never compensate it.
 - **Events**: build every envelope with `internal/platform/events.New`; write it to the service's own `outbox` in the same transaction as the fact; publish only through `internal/platform/outbox`. Never publish to NATS from a request path. Consumers dedupe on `event_id` in their own `inbox` table, in the same transaction as the effect.
+- **Posting**: `fund-wallet` and `withdraw-wallet` create a posting in the same transaction as their entries; internal transfers do not post. A posting sends a business operation (never GL legs), is retried until answered, enquired about when unknown, and blocks when the account has no core mapping. A core rejection freezes the account.
+- **Reconciliation**: `recon` reads postings from the wallet over the wire and the statement from the core adapter; it owns breaks, not money. A break is resolved with an actor, a note and evidence, and never by editing a ledger.
 - **Webhooks**: the partner gets the envelope verbatim, signed `t=...,v1=...`; a private or untrusted destination is refused at subscribe time and again at connect time. Secrets are encrypted at rest and returned once.
 - **Identity**: the gateway verifies access tokens against auth's JWKS and signs a 30-second caller assertion (`internal/platform/caller`); a service verifies it against `secrets/trust`-style public keys and decides ownership itself. Never trust `X-Echo-Caller` from a client, and never make an authorisation decision at the gateway that needs an account row — the wallet does that, under its lock.
 - **Scopes**: `wallet:read` means "read any wallet" and belongs to operators; a customer's access to their own wallet is ownership, not a scope. `wallet:internal` is the transfer service's, and the wallet still checks the subject against the account's owner.

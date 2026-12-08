@@ -64,6 +64,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	reconURL, err := parseURL(r, "GATEWAY_RECON_URL")
+	if err != nil {
+		return err
+	}
 	jwksURL := r.String("GATEWAY_JWKS_URL", authURL.String()+"/auth/.well-known/jwks.json")
 	redisURL := r.Required("GATEWAY_REDIS_URL")
 	scale := 1.0
@@ -128,6 +132,7 @@ func run() error {
 		Transfer:     transferURL,
 		Notification: notificationURL,
 		Webhook:      webhookURL,
+		Recon:        reconURL,
 		Verifier:     gateway.NewVerifier(jwksURL, nil),
 		Limiter:      gateway.NewLimiter(rdb, logger, scale),
 		Denylist:     gateway.NewDenylist(rdb),

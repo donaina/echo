@@ -29,6 +29,7 @@ func main() {
 		{filepath.Join(*dir, "caller", "gateway.pem"), true},
 		{filepath.Join(*dir, "caller", "transfer.pem"), true},
 		{filepath.Join(*dir, "caller", "notification.pem"), true},
+		{filepath.Join(*dir, "caller", "recon.pem"), true},
 	}
 	for _, p := range plan {
 		// An existing private key is kept: rotating dev keys would invalidate

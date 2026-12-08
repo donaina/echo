@@ -179,6 +179,19 @@ write requires an `Idempotency-Key`.
 | POST | `/holds/{id}/release` | service | by hold state | Return a reservation |
 | POST | `/transactions/{id}/reverse` | service | by unique reversal | Compensate a capture |
 
+**Core posting (Stage 7).** Funding and withdrawal create a posting row in the same
+transaction as their entries; internal transfers do not post. A posting is retried
+until the core answers, enquired about when it does not, and its account frozen when
+the core refuses. An account with no core reference gets a `blocked` posting rather
+than a guessed one.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/accounts/{id}/mapping` | operator (`wallet:write`) | Give an account its core reference (onboarding) |
+
+The wallet's internal API also serves `GET /postings?from=&to=&currency=`
+(`wallet:read`) for reconciliation. It is not routed by the gateway.
+
 The hold and reversal routes are the saga's private surface; they are **not** routed
 by the gateway and require the transfer service's `wallet:internal` scope. A hold
 changes `available_balance` and produces no entries. Only a capture posts a

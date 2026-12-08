@@ -64,6 +64,9 @@ func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount l
 		if err := postWith(ctx, q, tx); err != nil {
 			return err
 		}
+		if err := enqueuePosting(ctx, q, tx, walletAcc, int64(amount)); err != nil {
+			return err
+		}
 		out = tx
 		return nil
 	})
@@ -120,6 +123,9 @@ func (s *Store) Withdraw(ctx context.Context, actor Actor, walletID string, amou
 			tx.Metadata = metadataFor("destination_ref", destinationRef)
 		}
 		if err := postWith(ctx, q, tx); err != nil {
+			return err
+		}
+		if err := enqueuePosting(ctx, q, tx, source, int64(amount)); err != nil {
 			return err
 		}
 		out = tx

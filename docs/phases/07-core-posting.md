@@ -38,6 +38,39 @@ ledger, and a shadow ledger is a liability with a nice API. The core is where th
 institution's actual position lives. Posting makes the platform's money real; the
 reconciliation makes it trustworthy.
 
+## As built: the decisions this document left open
+
+- **The adapter speaks the contract, not Fineract directly.** `internal/wallet/posting`
+  has the `Poster` port, a deterministic mock, and an HTTP adapter for the
+  business-operation endpoint in `reference/api.md`. A Fineract or local-CBA
+  deployment wraps that endpoint; their request shapes differ, and the mapping
+  belongs with the operator's chart of accounts, not here.
+- **Only funding and withdrawal post.** Money that stays inside the platform —
+  an internal transfer, a hold, a capture between its own accounts — is the
+  platform's own business. `fund-wallet` and `withdraw-wallet` reach the core.
+- **An account without a core mapping blocks its postings, visibly.** The
+  operation still books in the platform ledger; its posting sits in `blocked`
+  with the reason, and the worker re-checks the mapping on each slow retry. The
+  mapping arrives through `POST /v1/accounts/{id}/mapping`, an operator action.
+- **A rejection freezes the account.** The ledger has money the core refused, so
+  the account stops moving at once; the next reconciliation run opens the break
+  against the reference. The freeze is the immediate safety, the break is the
+  case file.
+- **Reconciliation reads postings, not entries.** Postings are what the platform
+  asked the core to book, which is exactly what the statement answers. Reading
+  them over the wallet's internal API keeps Article IX intact: recon owns no
+  copy of the ledger.
+- **The ledger-integrity run is already the wallet's own job.** It exists (the
+  checkpoint integrity sweep) and recon does not duplicate it this stage; the
+  `ledger-integrity` run kind stays declared for when recon needs to own a
+  cross-service view.
+- **The intraday run is high-value only**, above `RECON_HIGH_VALUE_MINOR`,
+  every `RECON_INTRADAY_INTERVAL`; the daily run covers everything at
+  `RECON_DAILY_HOUR` UTC for the previous business date.
+- **Local stack has a mock core and a mock statement.** The statement mirrors
+  the postings, so a clean day reconciles; `RECON_MOCK_DROP_REFERENCES` makes it
+  "lose" bookings so a game day can open a real break.
+
 ## What you build
 
 ### The posting contract

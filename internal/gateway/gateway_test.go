@@ -75,6 +75,7 @@ func (h *harness) withWallet(u *url.URL) http.Handler {
 		Transfer:     h.transferURL,
 		Notification: h.authURL,
 		Webhook:      h.authURL,
+		Recon:        h.authURL,
 		Verifier:     h.verifier,
 		Signer:       h.signer,
 		Logger:       h.logger,

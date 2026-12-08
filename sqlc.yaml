@@ -49,3 +49,13 @@ sql:
         out: "internal/webhook/webhookdb"
         sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
+
+  - engine: "postgresql"
+    schema: "db/recon/migrations"
+    queries: "db/recon/queries"
+    gen:
+      go:
+        package: "recondb"
+        out: "internal/recon/recondb"
+        sql_package: "pgx/v5"
+        emit_pointers_for_null_types: true

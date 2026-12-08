@@ -21,6 +21,7 @@ import (
 	"github.com/donaina/echo/internal/platform/postgres"
 	"github.com/donaina/echo/internal/platform/telemetry"
 	"github.com/donaina/echo/internal/wallet"
+	"github.com/donaina/echo/internal/wallet/posting"
 )
 
 // version is stamped at build time:
@@ -116,6 +117,29 @@ func run() error {
 	// API lives on the internal port, behind the service token.
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
+
+	// The core's edge. The mock is the local stack; the HTTP adapter speaks
+	// the contract in reference/api.md, which a real core wraps.
+	coreMode := r.String("CORE_MODE", "mock")
+	var poster posting.Poster
+	switch coreMode {
+	case "mock":
+		poster = posting.NewMock()
+	case "http":
+		coreURL := r.Required("CORE_URL")
+		coreToken := r.String("CORE_TOKEN", "")
+		if err := r.Err(); err != nil {
+			return err
+		}
+		poster, err = posting.NewHTTP(coreURL, coreToken, 10*time.Second)
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("CORE_MODE must be mock or http, got %q", coreMode)
+	}
+	posterWorker := wallet.NewPostingWorker(store, poster, logger)
+	go posterWorker.Run(ctx)
 	idemStore := idempotency.NewStore(pool)
 	internal := wallet.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger))
 

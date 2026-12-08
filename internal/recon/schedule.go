@@ -1,0 +1,71 @@
+package recon
+
+import (
+	"context"
+	"log/slog"
+	"time"
+)
+
+// Scheduler runs the daily reconciliation after the core's cut-off and an
+// intraday one for high-value movements. A run that fails is logged and
+// retried on the next tick; a break that exists is not reopened.
+type Scheduler struct {
+	svc    *Service
+	logger *slog.Logger
+
+	Currency       string
+	DailyHourUTC   int
+	IntradayEvery  time.Duration
+	HighValueMinor int64
+	now            func() time.Time
+}
+
+// NewScheduler returns a Scheduler.
+func NewScheduler(svc *Service, logger *slog.Logger) *Scheduler {
+	return &Scheduler{
+		svc: svc, logger: logger, Currency: "NGN", DailyHourUTC: 23,
+		IntradayEvery: 15 * time.Minute, HighValueMinor: 1_000_000, now: time.Now,
+	}
+}
+
+// Run schedules until ctx is canceled.
+func (s *Scheduler) Run(ctx context.Context) {
+	minute := time.NewTicker(time.Minute)
+	defer minute.Stop()
+	intraday := time.NewTicker(s.IntradayEvery)
+	defer intraday.Stop()
+
+	lastDaily := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-minute.C:
+			now := s.now().UTC()
+			today := now.Format("2006-01-02")
+			if now.Hour() == s.DailyHourUTC && lastDaily != today {
+				lastDaily = today
+				yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).
+					AddDate(0, 0, -1)
+				s.run(ctx, RunOptions{Kind: "core-daily", BusinessDate: yesterday, Currency: s.Currency})
+			}
+		case <-intraday.C:
+			now := s.now().UTC()
+			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+			s.run(ctx, RunOptions{
+				Kind: "core-intraday", BusinessDate: today, Currency: s.Currency,
+				MinAmount: s.HighValueMinor,
+			})
+		}
+	}
+}
+
+func (s *Scheduler) run(ctx context.Context, opts RunOptions) {
+	run, err := s.svc.Run(ctx, opts)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "reconciliation failed", "kind", opts.Kind, "err", err)
+		return
+	}
+	s.logger.InfoContext(ctx, "reconciliation finished",
+		"kind", run.Kind, "matched", run.Matched, "unexplained", run.Unexplained)
+}
