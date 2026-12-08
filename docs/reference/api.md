@@ -388,8 +388,21 @@ Response:
 ## The rail contract (payments → NIP)
 
 Three operations, as specified in S8. Codes map to `applied`, `rejected` or
-`unknown` through a table in `internal/rail/nip/codes.go`, reviewed against the
+`unknown` through a table in `internal/transfer/rail/codes.go`, reviewed against the
 operator's specification.
+
+**Built (Stage 8).** The switch faces the transfer service's internal port:
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/rail/sessions` | rail credential | The switch announces a session |
+| POST | `/rail/inbound` | rail credential | One inbound instruction; idempotent on `(session_id, instruction_id)` |
+| GET | `/rail/settlement?date=&currency=` | service (`transfer:read`) | The day's recorded net position |
+
+The rail credential is a bearer compared in constant time; production replaces it
+with mTLS or an IP allowlist. Settlement cycles are read through the gateway at
+`GET /v1/settlement/cycles` and closed by an operator at `POST /v1/settlement/cycles`;
+a rail reconciliation run is `POST /v1/recon/runs` with `kind: "rail-daily"`.
 
 | Rail message | Platform need | Timeout |
 |---|---|---|

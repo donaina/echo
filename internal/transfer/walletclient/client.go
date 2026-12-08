@@ -49,13 +49,17 @@ func (c *Client) Hold(ctx context.Context, holdID, accountID string, amount int6
 
 // Capture turns the hold into money movement and returns the transaction id
 // compensation will reverse.
-func (c *Client) Capture(ctx context.Context, holdID string) (string, error) {
+func (c *Client) Capture(ctx context.Context, holdID, destination string) (string, error) {
 	var out struct {
 		Transaction struct {
 			TransactionID string `json:"transaction_id"`
 		} `json:"transaction"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/holds/"+holdID+"/capture", nil, &out); err != nil {
+	body := map[string]string{}
+	if destination != "" {
+		body["destination"] = destination
+	}
+	if err := c.do(ctx, http.MethodPost, "/holds/"+holdID+"/capture", body, &out); err != nil {
 		return "", err
 	}
 	if out.Transaction.TransactionID == "" {
@@ -134,4 +138,73 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	default:
 		return &transfer.Rejection{Code: problem.Code, Detail: problem.Detail}
 	}
+}
+
+// RailCredit books an inbound rail payment into a wallet. The instruction id
+// is the idempotency key, so a duplicate delivery credits once.
+func (c *Client) RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallbackSuspense bool) (string, error) {
+	var out struct {
+		CreditedAccountID string `json:"credited_account_id"`
+	}
+	err := c.doWithKey(ctx, http.MethodPost, "/rail/credits", instruction, map[string]any{
+		"account_id":           accountID,
+		"amount_minor":         amount,
+		"currency":             currency,
+		"instruction_id":       instruction,
+		"reference":            reference,
+		"fallback_to_suspense": fallbackSuspense,
+	}, &out)
+	if err != nil {
+		return "", err
+	}
+	if out.CreditedAccountID == "" {
+		return "", fmt.Errorf("wallet: rail credit returned no account")
+	}
+	return out.CreditedAccountID, nil
+}
+
+// doWithKey is do with an Idempotency-Key, for the wallet's money routes.
+func (c *Client) doWithKey(ctx context.Context, method, path, key string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("wallet: encode request: %w", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, reader)
+	if err != nil {
+		return fmt.Errorf("wallet: build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	id, _ := caller.From(ctx)
+	if err := c.signer.SetHeaders(req, id); err != nil {
+		return fmt.Errorf("wallet: sign request: %w", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("wallet: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("wallet: read response: %w", err)
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if out != nil && len(data) > 0 {
+			return json.Unmarshal(data, out)
+		}
+		return nil
+	}
+	var problem struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal(data, &problem)
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("wallet: %s %s: status %d", method, path, resp.StatusCode)
+	}
+	return &transfer.Rejection{Code: problem.Code, Detail: problem.Detail}
 }

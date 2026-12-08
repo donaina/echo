@@ -82,6 +82,7 @@ func run() error {
 	trustDir := r.Required("RECON_TRUST_DIR")
 	walletURL := r.Required("WALLET_URL")
 	statementURL := r.String("RECON_CORE_STATEMENT_URL", "")
+	transferURL := r.String("RECON_TRANSFER_URL", "")
 	mockDrop := r.String("RECON_MOCK_DROP_REFERENCES", "")
 	coreToken := r.String("CORE_TOKEN", "")
 	currency := r.String("RECON_CURRENCY", "NGN")
@@ -130,11 +131,26 @@ func run() error {
 	store := recon.NewStore(pool)
 	svc := recon.NewService(store, payments, statement)
 
+	railOn := false
+	if transferURL != "" {
+		cycles, err := recon.NewTransferClient(transferURL, signer)
+		if err != nil {
+			return err
+		}
+		railLedger, err := recon.NewWalletRail(walletURL, signer)
+		if err != nil {
+			return err
+		}
+		svc.WithRail(cycles, railLedger)
+		railOn = true
+	}
+
 	scheduler := recon.NewScheduler(svc, logger)
 	scheduler.Currency = currency
 	scheduler.DailyHourUTC = dailyHour
 	scheduler.IntradayEvery = intradayEvery
 	scheduler.HighValueMinor = int64(highValue)
+	scheduler.Rail = railOn
 	go scheduler.Run(ctx)
 
 	tel, err := telemetry.Setup(ctx, telemetry.Options{

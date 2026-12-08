@@ -41,7 +41,7 @@ func setupHTTP(t *testing.T) (*httptest.Server, *fixture) {
 	f := newFixture(t)
 	idem := idempotency.NewMiddleware(idempotency.NewStore(f.pool), nil)
 	verifier := caller.NewVerifier(map[string]ed25519.PublicKey{"gateway": gwPub})
-	srv := httptest.NewServer(transfer.NewHandler(transfer.NewService(f.store, nil), verifier, idem))
+	srv := httptest.NewServer(transfer.NewHandler(transfer.NewService(f.store, nil), verifier, idem, nil))
 	t.Cleanup(srv.Close)
 	return srv, f
 }

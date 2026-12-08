@@ -33,7 +33,9 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	mux.Handle("GET /wallets/{id}", guard(http.HandlerFunc(h.wallet)))
 	mux.Handle("POST /accounts/{id}/mapping", guard(http.HandlerFunc(h.setMapping)))
 	mux.Handle("GET /postings", guard(http.HandlerFunc(h.postings)))
+	mux.Handle("GET /rail/position", guard(http.HandlerFunc(h.railPosition)))
 	mux.Handle("GET /wallets/{id}/entries", guard(http.HandlerFunc(h.entries)))
+	mux.Handle("POST /rail/credits", money(http.HandlerFunc(h.railCredit)))
 	mux.Handle("POST /holds", guard(http.HandlerFunc(h.placeHold)))
 	mux.Handle("POST /holds/{id}/capture", guard(http.HandlerFunc(h.capture)))
 	mux.Handle("POST /holds/{id}/release", guard(http.HandlerFunc(h.release)))
@@ -208,6 +210,28 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *handler) railPosition(w http.ResponseWriter, r *http.Request) {
+	from, err := time.Parse("2006-01-02", r.URL.Query().Get("date"))
+	if err != nil {
+		apperr.Write(w, r, validation("date", "must be YYYY-MM-DD"))
+		return
+	}
+	id, _ := caller.From(r.Context())
+	if !id.Has("wallet:read") {
+		apperr.Write(w, r, apperr.New(apperr.Forbidden, "reading the rail position requires wallet:read"))
+		return
+	}
+	net, err := h.svc.store.RailNetBetween(r.Context(), from, from.Add(24*time.Hour), r.URL.Query().Get("currency"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"date": from.Format("2006-01-02"), "currency": r.URL.Query().Get("currency"),
+		"net_minor": net,
+	})
+}
+
 type mappingRequest struct {
 	CoreAccountRef string `json:"core_account_ref"`
 	CoreProduct    string `json:"core_product"`
@@ -261,6 +285,41 @@ func (h *handler) postings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+type railCreditRequest struct {
+	AccountID        string `json:"account_id"`
+	AmountMinor      int64  `json:"amount_minor"`
+	Currency         string `json:"currency"`
+	Instruction      string `json:"instruction_id"`
+	Reference        string `json:"reference"`
+	FallbackSuspense bool   `json:"fallback_to_suspense"`
+}
+
+func (h *handler) railCredit(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[railCreditRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	tx, err := h.svc.CreditFromRail(r.Context(), actor(r), RailCreditCommand(req), correlation(r))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	body := movement(tx)
+	// The transfer service needs to know whether the money reached the named
+	// account or was routed to suspense.
+	credited := ""
+	for _, e := range tx.Entries {
+		if e.DeltaMinor > 0 {
+			credited = e.AccountID
+		}
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		movementResponse
+		CreditedAccountID string `json:"credited_account_id"`
+	}{body, credited})
+}
+
 type holdRequest struct {
 	HoldID      string `json:"hold_id"`
 	AccountID   string `json:"account_id"`
@@ -299,8 +358,18 @@ func (h *handler) placeHold(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, holdBody(hold))
 }
 
+type captureRequest struct {
+	Destination string `json:"destination"`
+}
+
 func (h *handler) capture(w http.ResponseWriter, r *http.Request) {
-	hold, tx, err := h.svc.Capture(r.Context(), actor(r), r.PathValue("id"))
+	req := captureRequest{Destination: r.URL.Query().Get("destination")}
+	if r.Body != nil {
+		if decoded, err := decode[captureRequest](w, r); err == nil {
+			req = decoded
+		}
+	}
+	hold, tx, err := h.svc.Capture(r.Context(), actor(r), r.PathValue("id"), req.Destination)
 	if err != nil {
 		apperr.Write(w, r, err)
 		return

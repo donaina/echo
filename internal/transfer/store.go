@@ -21,6 +21,9 @@ import (
 // It is a normal outcome, not an error to retry.
 var ErrStale = errors.New("saga moved on")
 
+// ErrNotFound is a record nobody has.
+var ErrNotFound = errors.New("not found")
+
 // Store persists saga state and its outbox, in the transfer service's own
 // database.
 type Store struct {

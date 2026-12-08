@@ -33,6 +33,44 @@ type Outbox struct {
 	PublishedAt   pgtype.Timestamptz
 }
 
+type RailInstruction struct {
+	ID                 string
+	SessionID          string
+	Direction          string
+	InstructionID      string
+	ReferenceNumber    string
+	AccountID          string
+	DestinationAccount string
+	AmountMinor        int64
+	Currency           string
+	Status             string
+	RailRef            *string
+	Code               *string
+	Detail             *string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type RailSession struct {
+	ID           string
+	BusinessDate pgtype.Date
+	OpenedAt     pgtype.Timestamptz
+	CutoffAt     pgtype.Timestamptz
+	ClosedAt     pgtype.Timestamptz
+	State        string
+}
+
+type SettlementCycle struct {
+	ID               string
+	BusinessDate     pgtype.Date
+	Currency         string
+	InboundMinor     int64
+	OutboundMinor    int64
+	NetPositionMinor int64
+	Status           string
+	ClosedAt         pgtype.Timestamptz
+}
+
 type TransferSaga struct {
 	ID            string
 	TenantID      string

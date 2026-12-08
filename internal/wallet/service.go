@@ -77,6 +77,65 @@ func (s *Service) Fund(ctx context.Context, actor Actor, cmd FundCommand, correl
 		strings.TrimSpace(cmd.SourceRef), strings.TrimSpace(cmd.Reference), correlationID)
 }
 
+// RailCreditCommand is an inbound rail payment: the switch credited us, and
+// the money belongs in this wallet.
+type RailCreditCommand struct {
+	AccountID        string
+	AmountMinor      int64
+	Currency         string
+	Instruction      string // the rail's instruction id, for the record
+	Reference        string
+	FallbackSuspense bool // route to suspense when the destination cannot be credited
+}
+
+// CreditFromRail books an inbound rail credit. It is idempotent at the
+// transport boundary on the rail instruction id, so a retried delivery credits
+// once.
+func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCreditCommand, correlationID string) (ledger.Transaction, error) {
+	id, err := requireID("account_id", cmd.AccountID)
+	if err != nil {
+		return ledger.Transaction{}, err
+	}
+	if err := requireAmount(cmd.AmountMinor); err != nil {
+		return ledger.Transaction{}, err
+	}
+	if err := requireCurrency(cmd.Currency); err != nil {
+		return ledger.Transaction{}, err
+	}
+	if !actor.Has("wallet:internal") {
+		return ledger.Transaction{}, apperr.New(apperr.Forbidden,
+			"an inbound rail credit requires the transfer service")
+	}
+	reference := strings.TrimSpace(cmd.Reference)
+	if reference == "" {
+		reference = cmd.Instruction
+	}
+
+	if cmd.FallbackSuspense {
+		// An inbound to an unknown or frozen account lands in suspense, not in
+		// the void: the money is visible and reconcilable.
+		if _, err := s.store.Account(ctx, id); err != nil || !creditableAccount(ctx, s.store, id) {
+			suspense, err := s.store.SystemAccount(ctx, Tenant, ledger.AccountSuspense, cmd.Currency)
+			if err != nil {
+				return ledger.Transaction{}, err
+			}
+			id = suspense.ID
+		}
+	}
+
+	return s.store.CreditFromRail(ctx, actor, id, ledger.AmountMinor(cmd.AmountMinor),
+		cmd.Currency, cmd.Instruction, reference, correlationID)
+}
+
+// creditableAccount reports whether a wallet can receive money.
+func creditableAccount(ctx context.Context, store *Store, id string) bool {
+	acc, err := store.Account(ctx, id)
+	if err != nil {
+		return false
+	}
+	return acc.Status != ledger.StatusClosed && acc.Status != ledger.StatusFrozen
+}
+
 // Withdraw debits a wallet into the settlement account.
 func (s *Service) Withdraw(ctx context.Context, actor Actor, cmd WithdrawCommand, correlationID string) (ledger.Transaction, error) {
 	id, err := requireID("wallet_id", cmd.WalletID)
@@ -151,12 +210,18 @@ func (s *Service) PlaceHold(ctx context.Context, actor Actor, cmd HoldCommand) (
 }
 
 // Capture turns a hold into money movement.
-func (s *Service) Capture(ctx context.Context, actor Actor, holdID string) (ledger.Hold, ledger.Transaction, error) {
+func (s *Service) Capture(ctx context.Context, actor Actor, holdID, destination string) (ledger.Hold, ledger.Transaction, error) {
 	id, err := requireID("hold_id", holdID)
 	if err != nil {
 		return ledger.Hold{}, ledger.Transaction{}, err
 	}
-	return s.store.Capture(ctx, actor, id)
+	if destination == "" {
+		destination = string(ledger.AccountSettlement)
+	}
+	if destination != string(ledger.AccountSettlement) && destination != string(ledger.AccountRail) {
+		return ledger.Hold{}, ledger.Transaction{}, validation("destination", "must be settlement or rail")
+	}
+	return s.store.Capture(ctx, actor, id, destination)
 }
 
 // Release returns a reservation without moving money.

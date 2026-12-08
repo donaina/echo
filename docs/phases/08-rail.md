@@ -42,6 +42,37 @@ other systems, and a switch that does not care that your service was restarting.
 designs built in S3 and S7 — holds, unknown, enquiry, reconciliation — exist precisely
 so this stage is mostly integration rather than invention.
 
+## As built: the decisions this document left open
+
+- **The adapter is the simulator until certification.** `internal/transfer/rail` has
+  the `Rail` port (enquiry, transfer, status query), a code table with an unmapped
+  code mapped to `Unknown`, and a simulator that can apply, hang, refuse or apply
+  then hang. The simulator's behaviours are the ones the stage's tests script.
+- **Sessions are announced by the switch.** `POST /rail/sessions` records one;
+  an inbound for a session the platform was never told about is refused rather than
+  invented, so a misconfigured switch is visible. Outbound outside the session is
+  not sent, and the saga fails with the hold released.
+- **The outbound path is an ordinary customer transfer.** Name enquiry happens
+  before the hold is taken; a failed enquiry rejects without touching money; the
+  switch's duplicate code (`94`) is probable-duplicate and goes to enquiry, never
+  to failure. Capture pays the **rail settlement account**, not the core's, because
+  the counterparty that received the money is the switch.
+- **Inbound is deduped on the rail's identity** `(session, direction, instruction)`
+  in `rail_instructions`, and the wallet credit is idempotent on the instruction
+  id. A duplicate delivery answers the same success and credits nothing. A
+  destination that cannot be credited lands in suspense, not the void.
+- **Inbound never answers success for a credit it did not write.** A wallet failure
+  is a retryable `503`; the retry finds the instruction row, credits once, and
+  leaves it `applied`.
+- **Settlement is computed from the switch's own answers**, not from the ledger:
+  inbound minus outbound over the applied instructions. The ledger's rail account
+  is a liability, so its net movement is the negative of that position; the
+  reconciliation compares the two and a difference is a **critical** break.
+- **Rail reconciliation is settlement-level this stage.** Per-instruction matching
+  (unmatched-outbound, unmatched-inbound, duplicate-credit) is declared in the
+  break kinds and is the next pass, after the operator's specification pins the
+  switch's message shapes.
+
 ## What you build
 
 ### The rail adapter
