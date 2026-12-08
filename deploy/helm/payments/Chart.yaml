@@ -1,0 +1,7 @@
+apiVersion: v2
+name: payments
+description: Echo — the payments platform, eight services and their configuration
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [payments, ledger]

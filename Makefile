@@ -10,7 +10,8 @@ DB_SERVICES := auth wallet transfer notification webhook recon feed
 RUN_DIR     := .run
 
 .PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
-        fuzz loadtest loadtest-up chaos test-e2e verify generate generate-check infra migrate up down reset \
+        fuzz loadtest loadtest-up chaos test-e2e verify images images-up images-down \
+        helm-lint k8s-secrets generate generate-check infra migrate up down reset \
         logs clean keys seed-operator
 
 all: build
@@ -98,6 +99,57 @@ verify: fmt-check lint generate-check test-race build
 ## Local infrastructure: PostgreSQL, NATS with JetStream, Redis.
 infra:
 	$(COMPOSE) up -d --wait postgres nats redis
+
+## Build one image per service, tagged with the git version.
+TAG ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
+IMAGES := gateway auth wallet transfer notification webhook recon feed
+# Some Docker Desktop setups need the module proxy pinned for the build; pass
+# DOCKER_BUILD_FLAGS="--add-host proxy.golang.org:<ip> --add-host sum.golang.org:<ip>".
+DOCKER_BUILD_FLAGS ?=
+images:
+	@for s in $(IMAGES); do \
+		echo "building payments/$$s:$(TAG)"; \
+		docker build -q $(DOCKER_BUILD_FLAGS) --build-arg SERVICE=$$s --build-arg VERSION=$(TAG) \
+			-t payments/$$s:$(TAG) . || exit 1; \
+	done
+
+## The whole platform from images: infrastructure, migrations, every service.
+images-up: images
+	@TAG=$(TAG) WEBHOOK_SECRET_KEY="$$(cat secrets/webhook.key)" \
+		docker compose -f deploy/compose/docker-compose.yml --profile app up -d --wait
+	@echo "gateway: http://localhost:8080/healthz (seed the operator per deploy/README.md)"
+
+images-down:
+	@docker compose -f deploy/compose/docker-compose.yml --profile app down
+
+## Kubernetes: lint the chart with Helm in a container, nothing to install.
+helm-lint:
+	@docker run --rm -v $(PWD)/deploy/helm:/charts alpine/helm:3.16.2 lint /charts/payments
+
+## Kubernetes: the Secrets the chart expects, built from files in secrets/.
+POSTGRES_HOST ?= postgres
+k8s-secrets:
+	@kubectl create secret generic payments-signing \
+		--from-file=auth-jwt.pem=secrets/jwt/auth.pem \
+		--from-file=gateway.pem=secrets/caller/gateway.pem \
+		--from-file=transfer.pem=secrets/caller/transfer.pem \
+		--from-file=notification.pem=secrets/caller/notification.pem \
+		--from-file=recon.pem=secrets/caller/recon.pem \
+		--dry-run=client -o yaml | kubectl apply -f -
+	@kubectl create secret generic payments-trust \
+		--from-file=secrets/trust \
+		--dry-run=client -o yaml | kubectl apply -f -
+	@kubectl create secret generic payments-config \
+		--from-literal=WEBHOOK_SECRET_KEY="$$(cat secrets/webhook.key)" \
+		--from-literal=RAIL_INBOUND_TOKEN="$${RAIL_INBOUND_TOKEN:-change-me-rail-token}" \
+		--dry-run=client -o yaml | kubectl apply -f -
+	@for s in auth wallet transfer notification webhook recon feed; do \
+		url="postgres://echo_$${s}_app:echo_$${s}@$(POSTGRES_HOST):5432/echo_$${s}?sslmode=disable"; \
+		key="$$(echo $$s | tr '[:lower:]' '[:upper:]')_DATABASE_URL"; \
+		kubectl create secret generic payments-db \
+			--from-literal=$$key=$$url --dry-run=client -o yaml \
+			| kubectl apply -f - || exit 1; \
+	done
 
 ## Development keys: an Ed25519 token key for auth, and a caller key for each
 ## service that calls another. Never overwrites an existing key.

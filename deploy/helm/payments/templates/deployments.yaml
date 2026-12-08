@@ -1,0 +1,70 @@
+{{- $v := .Values -}}
+{{- $trust := (list (dict "name" "trust" "mountPath" "/etc/echo/trust" "readOnly" true)) -}}
+{{- $trustVol := (list (dict "name" "trust" "secret" (dict "secretName" "payments-trust"))) -}}
+
+{{ include "payments.deployment" (dict "root" . "name" "auth" "port" 8081 "metricsPort" 9081 "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+  "AUTH_SIGNING_KEY_FILE" "/etc/echo/signing/auth-jwt.pem"
+  "AUTH_PUBLIC_KEYS_DIR" "/etc/echo/trust"
+  "AUTH_TRUST_DIR" "/etc/echo/trust"
+  "AUTH_REDIS_URL" $v.redis.url
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "wallet" "port" 8082 "metricsPort" 9082 "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
+  "WALLET_TRUST_DIR" "/etc/echo/trust"
+  "WALLET_INTERNAL_ADDR" ":8182"
+  "WALLET_STATEMENTS_DIR" "/data/statements"
+  "CORE_MODE" $v.core.mode
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "transfer" "port" 8083 "metricsPort" 9083 "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+  "TRANSFER_SIGNING_KEY_FILE" "/etc/echo/signing/transfer.pem"
+  "TRANSFER_TRUST_DIR" "/etc/echo/trust"
+  "TRANSFER_INTERNAL_ADDR" ":8183"
+  "WALLET_URL" $v.internal.walletURL
+  "NATS_URL" $v.nats.url
+  "RAIL_MODE" $v.rail.mode
+  "RAIL_OPEN_HOUR_UTC" (toString $v.rail.openHourUTC)
+  "RAIL_CUTOFF_HOUR_UTC" (toString $v.rail.cutoffHourUTC)
+  "RAIL_BANK_CODE" $v.rail.bankCode
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "notification" "port" 8084 "metricsPort" 9084 "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
+  "NOTIFICATION_SIGNING_KEY_FILE" "/etc/echo/signing/notification.pem"
+  "NOTIFICATION_TRUST_DIR" "/etc/echo/trust"
+  "NOTIFICATION_PROVIDER" $v.notification.provider
+  "NOTIFICATION_MESSAGE_DIR" "/data/mail"
+  "NATS_URL" $v.nats.url
+  "AUTH_URL" $v.internal.authURL
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "webhook" "port" 8085 "metricsPort" 9085 "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+  "WEBHOOK_TRUST_DIR" "/etc/echo/trust"
+  "NATS_URL" $v.nats.url
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "recon" "port" 8086 "metricsPort" 9086 "envFromSecrets" (list "payments-db") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+  "RECON_SIGNING_KEY_FILE" "/etc/echo/signing/recon.pem"
+  "RECON_TRUST_DIR" "/etc/echo/trust"
+  "WALLET_URL" $v.internal.walletURL
+  "RECON_TRANSFER_URL" $v.internal.transferURL
+  "RECON_CURRENCY" $v.recon.currency
+  "RECON_DAILY_HOUR" (toString $v.recon.dailyHourUTC)
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "feed" "port" 8087 "metricsPort" 9087 "envFromSecrets" (list "payments-db") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+  "FEED_TRUST_DIR" "/etc/echo/trust"
+  "NATS_URL" $v.nats.url
+)) }}
+
+{{ include "payments.deployment" (dict "root" . "name" "gateway" "port" 8080 "metricsPort" 9080 "envFromSecrets" (list "payments-config") "env" (dict
+  "GATEWAY_AUTH_URL" $v.internal.authURL
+  "GATEWAY_WALLET_URL" $v.internal.walletURL
+  "GATEWAY_TRANSFER_URL" $v.internal.transferURL
+  "GATEWAY_NOTIFICATION_URL" $v.internal.notificationURL
+  "GATEWAY_WEBHOOK_URL" $v.internal.webhookURL
+  "GATEWAY_RECON_URL" $v.internal.reconURL
+  "GATEWAY_FEED_URL" $v.internal.feedURL
+  "GATEWAY_JWKS_URL" (printf "%s/auth/.well-known/jwks.json" $v.internal.authURL)
+  "GATEWAY_REDIS_URL" $v.redis.url
+  "GATEWAY_SIGNING_KEY_FILE" "/etc/echo/signing/gateway.pem"
+)) }}
