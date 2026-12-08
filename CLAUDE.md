@@ -30,6 +30,8 @@ Read the constitution before changing anything that touches money.
 | `make generate` | Regenerate the sqlc queries; `make verify` fails when they are stale |
 | `make keys` | Development Ed25519 keys under `secrets/` (token signing, and a caller key per calling service) |
 | `make seed-operator` | Create the local operator account (`ops@echo.local`) |
+| `make images` / `make images-up` | Build the eight images, then run the platform from them |
+| `make helm-lint` / `make k8s-secrets` | Lint the chart; create its Kubernetes Secrets |
 | `make test-contract` | Envelope schema and event catalogue |
 | `make test-e2e` | One user journey against the running stack |
 | `make fuzz` | Four fuzz targets, `FUZZTIME` each |

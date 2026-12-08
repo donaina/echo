@@ -1,0 +1,68 @@
+# Everything the chart needs to deploy the platform somewhere real.
+#
+# Secrets are NOT in this file. Two Kubernetes Secrets carry them, created from
+# the files in the repository's secrets/ directory:
+#
+#   payments-signing  auth-jwt.pem, gateway.pem, transfer.pem, notification.pem, recon.pem
+#   payments-trust    gateway.pem.pub.pem, transfer.pem.pub.pem,
+#                     notification.pem.pub.pem, recon.pem.pub.pem, auth.pem.pub.pem
+#   payments-db       auth, wallet, transfer, notification, webhook, recon, feed (DB URLs)
+#   payments-config   webhook-secret-key, rail-inbound-token
+#
+# `make k8s-secrets` creates them in the current namespace.
+
+image:
+  prefix: payments
+  tag: dev
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+# Where the infrastructure lives. The chart does not deploy Postgres, NATS or
+# Redis: those are the operator's, and their URLs are configuration.
+nats:
+  url: nats://nats:4222
+redis:
+  url: redis://redis:6379
+
+# Service-to-service addresses, as the gateway and the saga use them.
+internal:
+  authURL: http://auth:8081
+  walletURL: http://wallet:8182
+  transferURL: http://transfer:8183
+  notificationURL: http://notification:8084
+  webhookURL: http://webhook:8085
+  reconURL: http://recon:8086
+  feedURL: http://feed:8087
+
+rail:
+  mode: sim
+  openHourUTC: 0
+  cutoffHourUTC: 24
+  bankCode: "000"
+
+core:
+  mode: mock
+
+notification:
+  provider: file
+
+recon:
+  currency: NGN
+  dailyHourUTC: 23
+
+# Status is served on the same port as the API, so one probe covers both.
+probe:
+  initialDelaySeconds: 3
+  periodSeconds: 10
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# Optional: scrape the services' internal metrics ports.
+metrics:
+  enabled: true

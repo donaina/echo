@@ -95,6 +95,18 @@ docs/         this documentation set
 No `internal/pkg` grab-bag. No shared domain models between services — five small
 structs beat one large one that lies about ownership.
 
+## Running it
+
+| Path | Use it for | Command |
+|---|---|---|
+| From source | development | `make keys && make up` |
+| From images, one box | a demo, a pilot, a VPS | `make images-up` |
+| Kubernetes | a cluster | `make k8s-secrets`, then `helm upgrade --install payments deploy/helm/payments` |
+
+[`deploy/README.md`](deploy/README.md) has the steps, the VPS notes and the TLS
+setup. `make verify` and the test targets are in
+[`docs/reference/testing.md`](docs/reference/testing.md).
+
 ## How to use the docs
 
 - **New to the project?** Read [`docs/README.md`](docs/README.md), then the constitution.

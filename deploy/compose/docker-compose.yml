@@ -1,4 +1,22 @@
+# Two ways to run, one file.
+#
+#   docker compose up -d postgres nats redis          # infrastructure for `make up`
+#   docker compose --profile app up -d --build        # every service, from images
+#
+# The `app` profile builds each service with the repository's Dockerfile and
+# runs it beside the infrastructure, with migrations applied first. It is what
+# a single box — a VPS, a laptop — runs without Go installed.
 name: echo
+
+x-app: &app
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    nats:
+      condition: service_started
+  volumes:
+    - ../../secrets:/secrets:ro
 
 services:
   postgres:
@@ -35,5 +53,225 @@ services:
       timeout: 3s
       retries: 30
 
+  # --- migrations: one one-shot container per database-owning service -------
+  auth-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/auth:${TAG:-dev}
+    command: ["-migrate"]
+    environment: &auth-db
+      AUTH_DATABASE_URL: postgres://echo_auth_app:echo_auth@postgres:5432/echo_auth?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  wallet-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/wallet:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      WALLET_DATABASE_URL: postgres://echo_wallet_app:echo_wallet@postgres:5432/echo_wallet?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  transfer-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/transfer:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      TRANSFER_DATABASE_URL: postgres://echo_transfer_app:echo_transfer@postgres:5432/echo_transfer?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  notification-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/notification:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      NOTIFICATION_DATABASE_URL: postgres://echo_notification_app:echo_notification@postgres:5432/echo_notification?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  webhook-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/webhook:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      WEBHOOK_DATABASE_URL: postgres://echo_webhook_app:echo_webhook@postgres:5432/echo_webhook?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  recon-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/recon:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      RECON_DATABASE_URL: postgres://echo_recon_app:echo_recon@postgres:5432/echo_recon?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  feed-migrate:
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/feed:${TAG:-dev}
+    command: ["-migrate"]
+    environment:
+      FEED_DATABASE_URL: postgres://echo_feed_app:echo_feed@postgres:5432/echo_feed?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # --- services -------------------------------------------------------------
+  auth:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/auth:${TAG:-dev}
+    environment:
+      <<: *auth-db
+      AUTH_SIGNING_KEY_FILE: /secrets/jwt/auth.pem
+      AUTH_PUBLIC_KEYS_DIR: /secrets/jwt
+      AUTH_TRUST_DIR: /secrets/trust
+      AUTH_REDIS_URL: redis://redis:6379
+      AUTH_HTTP_ADDR: ":8081"
+      AUTH_METRICS_ADDR: ":9081"
+    depends_on:
+      postgres: { condition: service_healthy }
+      auth-migrate: { condition: service_completed_successfully }
+
+  wallet:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/wallet:${TAG:-dev}
+    environment:
+      WALLET_DATABASE_URL: postgres://echo_wallet_app:echo_wallet@postgres:5432/echo_wallet?sslmode=disable
+      WALLET_TRUST_DIR: /secrets/trust
+      WALLET_INTERNAL_ADDR: ":8182"
+      WALLET_HTTP_ADDR: ":8082"
+      WALLET_METRICS_ADDR: ":9082"
+      WALLET_STATEMENTS_DIR: /data/statements
+      CORE_MODE: mock
+    volumes:
+      - ../../secrets:/secrets:ro
+      - appdata:/data
+    depends_on:
+      postgres: { condition: service_healthy }
+      wallet-migrate: { condition: service_completed_successfully }
+
+  transfer:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/transfer:${TAG:-dev}
+    environment:
+      TRANSFER_DATABASE_URL: postgres://echo_transfer_app:echo_transfer@postgres:5432/echo_transfer?sslmode=disable
+      TRANSFER_SIGNING_KEY_FILE: /secrets/caller/transfer.pem
+      TRANSFER_TRUST_DIR: /secrets/trust
+      TRANSFER_INTERNAL_ADDR: ":8183"
+      TRANSFER_HTTP_ADDR: ":8083"
+      TRANSFER_METRICS_ADDR: ":9083"
+      WALLET_URL: http://wallet:8182
+      NATS_URL: nats://nats:4222
+      RAIL_MODE: sim
+      RAIL_INBOUND_TOKEN: ${RAIL_INBOUND_TOKEN:-change-me-rail-token}
+      RAIL_OPEN_HOUR_UTC: ${RAIL_OPEN_HOUR_UTC:-0}
+      RAIL_CUTOFF_HOUR_UTC: ${RAIL_CUTOFF_HOUR_UTC:-24}
+      RAIL_BANK_CODE: ${RAIL_BANK_CODE:-000}
+    depends_on:
+      postgres: { condition: service_healthy }
+      wallet: { condition: service_started }
+      transfer-migrate: { condition: service_completed_successfully }
+
+  notification:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/notification:${TAG:-dev}
+    environment:
+      NOTIFICATION_DATABASE_URL: postgres://echo_notification_app:echo_notification@postgres:5432/echo_notification?sslmode=disable
+      NOTIFICATION_SIGNING_KEY_FILE: /secrets/caller/notification.pem
+      NOTIFICATION_TRUST_DIR: /secrets/trust
+      NOTIFICATION_HTTP_ADDR: ":8084"
+      NOTIFICATION_METRICS_ADDR: ":9084"
+      NOTIFICATION_PROVIDER: ${NOTIFICATION_PROVIDER:-file}
+      NOTIFICATION_MESSAGE_DIR: /data/mail
+      NATS_URL: nats://nats:4222
+      AUTH_URL: http://auth:8081
+    volumes:
+      - ../../secrets:/secrets:ro
+      - appdata:/data
+    depends_on:
+      postgres: { condition: service_healthy }
+      auth: { condition: service_started }
+      notification-migrate: { condition: service_completed_successfully }
+
+  webhook:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/webhook:${TAG:-dev}
+    environment:
+      WEBHOOK_DATABASE_URL: postgres://echo_webhook_app:echo_webhook@postgres:5432/echo_webhook?sslmode=disable
+      WEBHOOK_TRUST_DIR: /secrets/trust
+      WEBHOOK_SECRET_KEY: ${WEBHOOK_SECRET_KEY:?set WEBHOOK_SECRET_KEY to 64 hex characters}
+      WEBHOOK_ALLOW_PRIVATE_HOSTS: ${WEBHOOK_ALLOW_PRIVATE_HOSTS:-}
+      WEBHOOK_HTTP_ADDR: ":8085"
+      WEBHOOK_METRICS_ADDR: ":9085"
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres: { condition: service_healthy }
+      webhook-migrate: { condition: service_completed_successfully }
+
+  recon:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/recon:${TAG:-dev}
+    environment:
+      RECON_DATABASE_URL: postgres://echo_recon_app:echo_recon@postgres:5432/echo_recon?sslmode=disable
+      RECON_SIGNING_KEY_FILE: /secrets/caller/recon.pem
+      RECON_TRUST_DIR: /secrets/trust
+      RECON_HTTP_ADDR: ":8086"
+      RECON_METRICS_ADDR: ":9086"
+      WALLET_URL: http://wallet:8182
+      RECON_TRANSFER_URL: http://transfer:8183
+      RECON_CURRENCY: ${RECON_CURRENCY:-NGN}
+    depends_on:
+      postgres: { condition: service_healthy }
+      wallet: { condition: service_started }
+      transfer: { condition: service_started }
+      recon-migrate: { condition: service_completed_successfully }
+
+  feed:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/feed:${TAG:-dev}
+    environment:
+      FEED_DATABASE_URL: postgres://echo_feed_app:echo_feed@postgres:5432/echo_feed?sslmode=disable
+      FEED_TRUST_DIR: /secrets/trust
+      FEED_HTTP_ADDR: ":8087"
+      FEED_METRICS_ADDR: ":9087"
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres: { condition: service_healthy }
+      feed-migrate: { condition: service_completed_successfully }
+
+  gateway:
+    <<: *app
+    profiles: [app]
+    image: ${IMAGE_PREFIX:-payments}/gateway:${TAG:-dev}
+    environment:
+      GATEWAY_AUTH_URL: http://auth:8081
+      GATEWAY_WALLET_URL: http://wallet:8182
+      GATEWAY_TRANSFER_URL: http://transfer:8183
+      GATEWAY_NOTIFICATION_URL: http://notification:8084
+      GATEWAY_WEBHOOK_URL: http://webhook:8085
+      GATEWAY_RECON_URL: http://recon:8086
+      GATEWAY_FEED_URL: http://feed:8087
+      GATEWAY_JWKS_URL: http://auth:8081/auth/.well-known/jwks.json
+      GATEWAY_REDIS_URL: redis://redis:6379
+      GATEWAY_SIGNING_KEY_FILE: /secrets/caller/gateway.pem
+      GATEWAY_RATE_LIMIT_SCALE: ${GATEWAY_RATE_LIMIT_SCALE:-1}
+      GATEWAY_HTTP_ADDR: ":8080"
+      GATEWAY_METRICS_ADDR: ":9080"
+    depends_on:
+      auth: { condition: service_started }
+      wallet: { condition: service_started }
+      transfer: { condition: service_started }
+    ports:
+      - "8080:8080"
+
 volumes:
   pgdata:
+  appdata:
