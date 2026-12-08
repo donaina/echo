@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://echo.dev/schemas/events/transfer.completed.v1.json",
+  "title": "payments.transfer.completed.v1",
+  "type": "object",
+  "required": [
+    "event_id",
+    "type",
+    "occurred_at",
+    "tenant_id",
+    "correlation_id",
+    "causation_id",
+    "partition_key",
+    "schema_ref",
+    "data"
+  ],
+  "properties": {
+    "event_id": { "type": "string", "minLength": 26, "maxLength": 26 },
+    "type": { "const": "transfer.completed" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "tenant_id": { "type": "string", "minLength": 1 },
+    "correlation_id": { "type": "string", "minLength": 1 },
+    "causation_id": { "type": "string", "minLength": 1 },
+    "partition_key": { "type": "string" },
+    "schema_ref": { "const": "payments.transfer.completed.v1" },
+    "data": {
+      "type": "object",
+      "required": [
+        "transfer_id",
+        "user_id",
+        "from_account",
+        "destination",
+        "amount_minor",
+        "currency"
+      ],
+      "properties": {
+        "transfer_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "from_account": { "type": "string" },
+        "destination": { "type": "string" },
+        "amount_minor": { "type": "integer" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "reference": { "type": "string" },
+        "remote_ref": { "type": "string" }
+      }
+    }
+  }
+}

@@ -202,6 +202,17 @@ A dashboard that nothing alerts and nobody opens is deleted.
 
 ---
 
+### As built (Stage 6)
+
+Metrics are emitted by the services as listed above. The ones this build
+actually exports today: `echo_http_requests_total`, `echo_http_request_duration_seconds`,
+`echo_outbox_published_total`, `echo_outbox_oldest_unpublished_seconds`,
+`echo_transfer_sagas_by_state`, `echo_notifications_sent_total`,
+`echo_webhook_attempts_total`, `echo_balance_derivation_duration_seconds`,
+`echo_balance_checkpoints_created_total`, `echo_balance_checkpoints_deleted_total`,
+and `echo_ledger_integrity_breaks_open`. The metric names below remain the
+target set; one is deleted rather than added when it has no consumer.
+
 ## Alerting
 
 Alerts are defined in `deploy/alerts/` as Prometheus rules, reviewed in pull requests.

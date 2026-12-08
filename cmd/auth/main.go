@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -118,6 +119,10 @@ func run() error {
 
 	if *seedOperator {
 		user, err := svc.CreateOperator(ctx, operatorEmail, operatorPassword)
+		if errors.Is(err, auth.ErrEmailTaken) {
+			logger.Info("operator already exists", "email", operatorEmail)
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("seed operator: %w", err)
 		}

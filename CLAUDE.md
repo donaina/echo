@@ -13,7 +13,7 @@ Echo is a payments platform built one stage at a time. The documentation in `doc
 
 Read the constitution before changing anything that touches money.
 
-**Current state: Stages 0–5.** Every service, the shared `internal/platform` package, the ledger and money movement, identity and the edge, and distribution: the outbox relay publishes to NATS JetStream, notification emails receipts, and webhooks deliver signed events to partners. Each event reaches each consumer once.
+**Current state: Stages 0–6.** Every service, the ledger and money movement, identity and the edge, distribution, and the assurance pass: the five test tiers, fuzzing, a load generator that asserts the books balance, a chaos game day, verified balance checkpoints, alerts and runbooks. Nothing new after this is a money feature: S7 and S8 connect the core and the rail.
 
 ## Commands
 
@@ -30,6 +30,11 @@ Read the constitution before changing anything that touches money.
 | `make generate` | Regenerate the sqlc queries; `make verify` fails when they are stale |
 | `make keys` | Development Ed25519 keys under `secrets/` (token signing, and a caller key per calling service) |
 | `make seed-operator` | Create the local operator account (`ops@echo.local`) |
+| `make test-contract` | Envelope schema and event catalogue |
+| `make test-e2e` | One user journey against the running stack |
+| `make fuzz` | Four fuzz targets, `FUZZTIME` each |
+| `make loadtest-up` / `make loadtest` | The stack with rate limits scaled, then load with an invariant check |
+| `make chaos` | Kill the saga worker and NATS under load, then assert nothing was lost |
 
 A single test:
 
@@ -92,7 +97,8 @@ These are the constitution's articles where they affect daily work:
 - **Webhooks**: the partner gets the envelope verbatim, signed `t=...,v1=...`; a private or untrusted destination is refused at subscribe time and again at connect time. Secrets are encrypted at rest and returned once.
 - **Identity**: the gateway verifies access tokens against auth's JWKS and signs a 30-second caller assertion (`internal/platform/caller`); a service verifies it against `secrets/trust`-style public keys and decides ownership itself. Never trust `X-Echo-Caller` from a client, and never make an authorisation decision at the gateway that needs an account row — the wallet does that, under its lock.
 - **Scopes**: `wallet:read` means "read any wallet" and belongs to operators; a customer's access to their own wallet is ownership, not a scope. `wallet:internal` is the transfer service's, and the wallet still checks the subject against the account's owner.
-- **Tests**: integration tests carry `//go:build integration` and use `internal/platform/testkit` for containers. Tests build state through the ledger; they never insert entries directly.
+- **Tests**: integration tests carry `//go:build integration` and use `internal/platform/testkit` for containers. Tests build state through the ledger; they never insert entries directly. A load or chaos run that meets its latency target and leaves the books wrong has failed; `cmd/loadgen` checks balances, so keep it that way.
+- **Checkpoints**: balances are derived from the latest verified checkpoint plus the entries after it. A checkpoint is written only under the account lock, and the integrity sweep deletes one that disagrees with the entries — never repairs it.
 - **Dependencies**: the standard library first. A new dependency is a permanent cost and needs a reason in the pull request.
 
 ## Workflow

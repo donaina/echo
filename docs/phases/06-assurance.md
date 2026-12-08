@@ -40,7 +40,39 @@ when nothing goes wrong is a ledger that will be wrong in its first incident. S6
 the stage that converts "we think it works" into numbers, and the numbers become the
 SLOs the pilot is judged against.
 
-## What you build
+## As built: what was measured, and where it is recorded
+
+- **Tiers**: unit and property are `make test`; integration is
+  `make test-integration`; contract is `make test-contract`; end-to-end is
+  `deploy/e2e/journey.sh` through `make test-e2e`. The contract tier checks the
+  envelope against `api/schemas/events/*.json` and every emitted or
+  subscribable event against `events.md`.
+- **Fuzzing**: four targets in `make fuzz`. On its first run the password
+  verifier's target found a real defect — a crafted stored hash with
+  `m=999999999` made argon2 attempt a multi-gigabyte allocation, and an empty
+  key length panicked. Both are fixed by bounding the parsed parameters; the
+  seed is checked in.
+- **Checkpoints**: built as the document describes. A checkpoint is written
+  under the account lock at the account's tip; derivation is checkpoint plus
+  the entries after it; the integrity sweep recomputes from scratch and
+  **deletes** a checkpoint that disagrees, then reports it. A property test
+  posts random movements with checkpoints at random points and asserts
+  derivation equals full recomputation; a second test corrupts a checkpoint and
+  asserts it is removed and derivation falls back.
+- **Load**: `cmd/loadgen` drives the gateway and asserts balances afterwards.
+  Recorded run: 40 accounts, 30 rps, 20 s — 100% success, p50 15 ms, p99 45 ms.
+  At eight accounts the same load gives p99 1.9 s, which is the per-account row
+  lock doing its job, not a defect.
+- **Chaos**: `chaos/run.sh` under load kills the transfer service with `SIGKILL`
+  and stops NATS for six seconds. Recorded run: 1,000 requests, 100% success,
+  books balanced, no saga left non-terminal, outbox drained. Postgres pause and
+  clock skew remain nightly scenarios, not scripted here.
+- **The 5-million-entry, 50 ms proof** is not reproducible on a laptop; the
+  equivalence tests and the derivation histogram are the checked-in evidence,
+  and the nightly profile is where the number is measured.
+- **Alerts and runbooks** live in `deploy/alerts/` and `deploy/runbooks/`. The
+  saga gauge the alert needs (`echo_transfer_sagas_by_state`) is now reported by
+  the transfer service.
 
 ### The test taxonomy
 

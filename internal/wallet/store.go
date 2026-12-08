@@ -81,13 +81,9 @@ func (s *Store) SystemAccount(ctx context.Context, tenant string, typ ledger.Acc
 
 // Balance derives an account's ledger balance from its entries. There is no
 // stored balance to disagree with it (Article II).
-func (s *Store) Balance(ctx context.Context, accountID string) (ledger.AmountMinor, error) {
-	n, err := s.q.GetAccountBalance(ctx, accountID)
-	if err != nil {
-		return 0, mapError(err)
-	}
-	return ledger.AmountMinor(n), nil
-}
+// Balance lives in checkpoints.go: derivation now uses a verified checkpoint
+// when one covers the account. Keeping one entry point means no caller can
+// quietly bypass the checkpoint rule.
 
 // PostTransaction writes a transaction and its entries atomically. The
 // database's deferred trigger checks the zero-sum rule again at commit, so a

@@ -9,8 +9,9 @@ SERVICES    := gateway auth wallet transfer notification webhook recon
 DB_SERVICES := auth wallet transfer notification webhook recon
 RUN_DIR     := .run
 
-.PHONY: all build fmt fmt-check lint test test-race test-integration verify \
-        generate generate-check infra migrate up down reset logs clean keys seed-operator
+.PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
+        fuzz loadtest loadtest-up chaos test-e2e verify generate generate-check infra migrate up down reset \
+        logs clean keys seed-operator
 
 all: build
 
@@ -44,6 +45,44 @@ test-race:
 ## Integration tests: real PostgreSQL, NATS and Redis in throwaway containers.
 test-integration:
 	$(GO) test -tags=integration -count=1 -p 2 ./...
+
+## Contract tests: the event catalogue, the envelope schema, and the documents
+## that describe them. No infrastructure.
+test-contract:
+	$(GO) test -count=1 ./internal/contract/...
+
+## End-to-end: one user journey against the running stack (make up first).
+test-e2e:
+	@bash deploy/e2e/journey.sh
+
+## Fuzz targets, briefly. A failure becomes a regression seed under testdata/
+## and is then part of make test.
+FUZZTIME ?= 10s
+fuzz:
+	$(GO) test -run=none -fuzz=FuzzFingerprint -fuzztime=$(FUZZTIME) ./internal/platform/idempotency
+	$(GO) test -run=none -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/platform/events
+	$(GO) test -run=none -fuzz=FuzzVerifyHeader -fuzztime=$(FUZZTIME) ./internal/webhook
+	$(GO) test -run=none -fuzz=FuzzVerifyPassword -fuzztime=$(FUZZTIME) ./internal/auth
+
+## The stack restarted with the rate limits scaled up, so a load rig is not
+## refused by the limits that protect production. Run before loadtest.
+loadtest-up:
+	@GATEWAY_RATE_LIMIT_SCALE=$${GATEWAY_RATE_LIMIT_SCALE:-1000} $(MAKE) down
+	@GATEWAY_RATE_LIMIT_SCALE=$${GATEWAY_RATE_LIMIT_SCALE:-1000} $(MAKE) up
+
+## Load against the running stack. It asserts the books balance, not only that
+## the latency looked good: a run that meets its target and leaves the ledger
+## wrong has failed.
+DURATION ?= 30s
+RPS      ?= 20
+USERS    ?= 10
+loadtest: build
+	@$(GO) run ./cmd/loadgen -duration $(DURATION) -rps $(RPS) -users $(USERS) $(LOADARGS)
+
+## Chaos: run the stack under load, kill the saga worker, drop NATS, and check
+## that nothing was lost, duplicated, or left stuck.
+chaos: build
+	@bash chaos/run.sh
 
 ## Regenerate the code that is generated, and prove it is committed.
 generate:
@@ -116,6 +155,7 @@ up: infra build migrate
 			GATEWAY_NOTIFICATION_URL="$${GATEWAY_NOTIFICATION_URL:-http://localhost:8084}" \
 			GATEWAY_WEBHOOK_URL="$${GATEWAY_WEBHOOK_URL:-http://localhost:8085}" \
 			GATEWAY_REDIS_URL="$${GATEWAY_REDIS_URL:-redis://localhost:6379}" \
+			GATEWAY_RATE_LIMIT_SCALE="$${GATEWAY_RATE_LIMIT_SCALE:-1}" \
 			GATEWAY_SIGNING_KEY_FILE="$${GATEWAY_SIGNING_KEY_FILE:-secrets/caller/gateway.pem}" \
 			./bin/$$s >>$(RUN_DIR)/$$s.log 2>&1 & \
 		echo $$! > $(RUN_DIR)/$$s.pid; \

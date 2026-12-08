@@ -16,6 +16,15 @@ concurrent withdrawals overdraw an account.
 | Contract | `make test-contract` | recorded schemas | < 30 s | Producers and consumers agree |
 | End-to-end | `make test-e2e` | full compose stack | < 10 min | A user journey with real money movement |
 
+**As built (Stage 6).** Unit, property and integration are `make test`,
+`make test`, and `make test-integration`. Contract is `make test-contract`: the
+envelope against its checked-in schema, and every emitted or subscribable event
+against the catalogue in `events.md`. Fuzzing is `make fuzz` (four targets —
+fingerprint canonicalisation, envelope parsing, webhook signature headers, and
+the password verifier; the last found a real memory-exhaustion bug on its first
+run). End-to-end is a scripted journey against the running stack
+(`deploy/e2e/journey.sh`), not a Go test, because it starts real processes.
+
 A test belongs to exactly one tier. A test that needs a database and also asserts a
 domain rule is an integration test; the domain rule should have a unit test too.
 
@@ -111,16 +120,25 @@ scheduler, not the code.
 
 ## Load
 
-`deploy/load/` holds the profiles. Each run asserts both performance and invariants.
+`cmd/loadgen` drives the real gateway and asserts both performance and
+invariants: after the run it reads every wallet and checks that the change in
+balance equals exactly what that user sent and received.
 
 ```
-make load-steady     # 200 TPS, 30 min, internal transfers
-make load-spike      # 20 → 400 TPS in 30 s
-make load-read       # 1,000 TPS balance reads
+make loadtest-up                       # the stack, rate limits scaled for a rig
+make loadtest DURATION=30s RPS=20 USERS=10
 ```
 
-A load run that meets its latency target and leaves an unbalanced ledger has failed.
-The invariant check is part of the run, not an optional extra.
+A load run that meets its latency target and leaves an unbalanced ledger has
+failed. The invariant check is part of the run, not an optional extra.
+
+**Recorded runs (Stage 6).** On a laptop (Docker Desktop, macOS), 40 accounts,
+30 requests per second for 20 seconds: 100% success, p50 15 ms, p99 45 ms, max
+94 ms, and every wallet agreed with its movements. At 8 accounts the same load
+gave a p99 of 1.9 s: that is the per-account row lock serialising postings, not
+a defect, and it is why the rig creates enough accounts. The document's target
+of 200 TPS for 30 minutes is the nightly profile; the checked-in proof is this
+scaled run.
 
 ## Chaos
 
