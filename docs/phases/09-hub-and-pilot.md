@@ -37,6 +37,28 @@ first real users will find the things the test suite could not imagine. The pilo
 not a launch; it is the last stage of assurance, conducted with real money and a small
 blast radius.
 
+## As built (Stage 9, code half)
+
+- **The feed is its own service**, an eighth one. It consumes `PAYMENTS_TRANSFER` and
+  `PAYMENTS_WALLET` with two durable consumers, projects each event once (inbox in the
+  same transaction), and serves `GET /v1/feed/events` and `/v1/feed/wallets/{id}` with
+  `feed:read`. It owns no source of truth and can be rebuilt from the streams.
+- **The four commands**, and exactly four:
+  | Command | Where | Notes |
+  |---|---|---|
+  | `transfer.placeHoldForReview` | wallet | A `review` hold: no expiry, no capture, released only by command |
+  | `transfer.releaseReviewHold` | wallet | Requires `command:execute` |
+  | `dispute.register` | transfer | A case linked to `transaction_ids`; moves no money |
+  | `statement.request` | wallet | Renders CSV with totals; `GET /v1/statements/{id}` |
+  Every one is attributed, carries a reason, and is idempotent by its key.
+- **Audit** lives next to the fact: `audit_log` in the wallet and transfer databases,
+  written in the command's own path.
+- **Delivery of statements** is a file on disk this stage; the signed link through
+  notification is the pilot's addition, and it is named here rather than pretended.
+- **Hardening items that are process, not code** — pen test, restore drill, DR
+  runbook, pilot plan, go/no-go — remain documents in `deploy/runbooks/` and the
+  stage's own checklist. The threat model is [ADR 0010](../adr/0010-threat-model.md).
+
 ## What you build
 
 ### The event feed (seam C, outbound)

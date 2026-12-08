@@ -58,6 +58,9 @@ const (
 	// NeedInternal is a hold, capture, release or reversal made by the
 	// transfer service on behalf of the wallet's owner.
 	NeedInternal
+	// NeedReviewHold is the back office placing a hold to stop money while a
+	// human decides. It is an operator command, not a saga step.
+	NeedReviewHold
 	// NeedRailCredit is an inbound rail payment. The switch names the
 	// account, and money arriving from outside is always allowed to land;
 	// the transfer service is the trusted party that says it arrived.
@@ -79,6 +82,10 @@ func Authorize(a Actor, acc ledger.Account, need Need) error {
 		}
 	case NeedWithdraw, NeedTransfer:
 		if a.owns(acc) {
+			return nil
+		}
+	case NeedReviewHold:
+		if a.Has("command:execute") {
 			return nil
 		}
 	case NeedRailCredit:

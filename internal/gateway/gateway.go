@@ -35,6 +35,7 @@ type Config struct {
 	Notification *url.URL
 	Webhook      *url.URL
 	Recon        *url.URL
+	Feed         *url.URL
 
 	Verifier *Verifier
 	Limiter  *Limiter
@@ -97,6 +98,19 @@ func New(cfg Config) *Gateway {
 	g.authed("GET /v1/webhooks/subscriptions", cfg.Webhook, "/webhooks/subscriptions", "default", nil)
 	g.authed("POST /v1/webhooks/subscriptions/{id}/replay", cfg.Webhook, "/webhooks/subscriptions/{id}/replay", "default", []string{"command:execute"})
 	g.authed("POST /v1/webhooks/subscriptions/{id}/disable", cfg.Webhook, "/webhooks/subscriptions/{id}/disable", "default", []string{"command:execute"})
+
+	// The back-office feed (seam C, outbound): a projection, allowed to lag,
+	// read with the operator/partner read scope.
+	// The back office's commands (seam C, inbound). Four commands, every one
+	// attributed and idempotent by its command id.
+	g.authed("POST /v1/commands/transfer/place-hold-for-review", cfg.Wallet, "/commands/transfer/place-hold-for-review", "default", []string{"command:execute"})
+	g.authed("POST /v1/commands/transfer/release-review-hold", cfg.Wallet, "/commands/transfer/release-review-hold", "default", []string{"command:execute"})
+	g.authed("POST /v1/commands/statement/request", cfg.Wallet, "/commands/statement/request", "default", []string{"command:execute"})
+	g.authed("GET /v1/statements/{id}", cfg.Wallet, "/statements/{id}", "default", []string{"command:execute"})
+	g.authed("POST /v1/commands/dispute/register", cfg.Transfer, "/commands/dispute/register", "default", []string{"command:execute"})
+
+	g.authed("GET /v1/feed/events", cfg.Feed, "/feed/events", "feed:read", []string{"feed:read"})
+	g.authed("GET /v1/feed/wallets/{id}", cfg.Feed, "/feed/wallets/{id}", "feed:read", []string{"feed:read"})
 
 	g.authed("GET /v1/settlement/cycles", cfg.Transfer, "/settlement/cycles", "default", []string{"transfer:read"})
 	g.authed("POST /v1/settlement/cycles", cfg.Transfer, "/settlement/cycles", "default", []string{"command:execute"})

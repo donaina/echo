@@ -28,6 +28,15 @@ type AccountMapping struct {
 	CreatedAt         pgtype.Timestamptz
 }
 
+type AuditLog struct {
+	ID      string
+	Actor   string
+	Action  string
+	Subject string
+	Detail  []byte
+	At      pgtype.Timestamptz
+}
+
 type BalanceCheckpoint struct {
 	ID            string
 	AccountID     string
@@ -62,6 +71,7 @@ type Hold struct {
 	ExpiresAt     pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Kind          string
 }
 
 type IdempotencyKey struct {
@@ -95,6 +105,17 @@ type Posting struct {
 	LastError       *string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type Statement struct {
+	ID        string
+	AccountID string
+	FromDate  pgtype.Date
+	ToDate    pgtype.Date
+	Status    string
+	Path      *string
+	Totals    []byte
+	CreatedAt pgtype.Timestamptz
 }
 
 type Transaction struct {

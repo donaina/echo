@@ -119,6 +119,9 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationTyp
 			return err
 		}
 
+		if h.Kind == "review" {
+			return apperr.New(apperr.Conflict, "a review hold cannot be captured")
+		}
 		switch h.Status {
 		case ledger.HoldCaptured:
 			if h.TransactionID == nil {
@@ -209,7 +212,13 @@ func (s *Store) Release(ctx context.Context, actor Actor, holdID string) (ledger
 		if err != nil {
 			return err
 		}
-		if err := Authorize(actor, accountFromRow(account), NeedInternal); err != nil {
+		if h.Kind == "review" {
+			// A review hold is the back office's: releasing it needs the
+			// operator's command scope.
+			if !actor.Has("command:execute") {
+				return apperr.New(apperr.Forbidden, "releasing a review hold requires command:execute")
+			}
+		} else if err := Authorize(actor, accountFromRow(account), NeedInternal); err != nil {
 			return err
 		}
 		switch h.Status {
@@ -282,6 +291,7 @@ func holdFromRow(h walletdb.Hold) ledger.Hold {
 		Currency:      h.Currency,
 		Reference:     h.Reference,
 		CreatedBy:     h.CreatedBy,
+		Kind:          h.Kind,
 		Status:        ledger.HoldStatus(h.Status),
 		TransactionID: h.TransactionID,
 		ExpiresAt:     h.ExpiresAt.Time,

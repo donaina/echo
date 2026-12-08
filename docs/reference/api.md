@@ -306,12 +306,28 @@ signatures are `Webhook-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." 
 Every command requires `command_id` (an idempotency key) and a `reason`. The actor is
 taken from the authenticated service identity, never from the body.
 
+**Built (Stage 9).** All four are routed by the gateway with `command:execute`:
+
+- `place-hold-for-review` takes a review hold: it reduces available balance, never
+  expires, cannot be captured by any automatic path, and is released only by the
+  command. Every command writes an audit row (actor, action, subject, reason).
+- `release-review-hold` releases that hold.
+- `dispute/register` records a case linked to `transaction_ids`; it moves no money.
+  The case reference makes it idempotent beyond its key.
+- `statement/request` renders a CSV for an account over a date range and returns it
+  with its totals; `GET /v1/statements/{id}` reads it back.
+
 ### Feed (`/v1/feed`)
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/events` | operator/partner read scope | Ordered event feed |
-| GET | `/wallets/{id}` | operator read scope | Projected wallet view |
+| GET | `/events` | `feed:read` | Ordered event feed; `cursor`, `types`, `limit` |
+| GET | `/wallets/{id}` | `feed:read` | The projected events concerning one account |
+
+**Built (Stage 9).** A separate `feed` service projects the platform's events into its
+own database and serves them. It is deduped by `event_id`, ordered by an opaque
+integer cursor, and reports an `as_of` watermark — the feed is eventually consistent
+by design and allowed to lag.
 
 Feed response:
 
