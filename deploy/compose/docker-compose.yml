@@ -31,7 +31,9 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U echo -d echo"]
+      # -h 127.0.0.1 skips the entrypoint's temporary server, which listens on
+      # a Unix socket during init: without it, migrations race the restart.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U echo -d echo"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -263,6 +265,9 @@ services:
       GATEWAY_REDIS_URL: redis://redis:6379
       GATEWAY_SIGNING_KEY_FILE: /secrets/caller/gateway.pem
       GATEWAY_RATE_LIMIT_SCALE: ${GATEWAY_RATE_LIMIT_SCALE:-1}
+      # Believe forwarded client addresses only from the edge on this private
+      # network. Without this every client behind the proxy shares one bucket.
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.0/8,::1/128}
       GATEWAY_HTTP_ADDR: ":8080"
       GATEWAY_METRICS_ADDR: ":9080"
     depends_on:

@@ -67,4 +67,5 @@
   "GATEWAY_JWKS_URL" (printf "%s/auth/.well-known/jwks.json" $v.internal.authURL)
   "GATEWAY_REDIS_URL" $v.redis.url
   "GATEWAY_SIGNING_KEY_FILE" "/etc/echo/signing/gateway.pem"
+  "GATEWAY_TRUSTED_PROXIES" $v.gateway.trustedProxies
 )) }}
