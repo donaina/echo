@@ -83,6 +83,10 @@ func run() error {
 		scale = parsed
 	}
 	signingKey := r.Required("GATEWAY_SIGNING_KEY_FILE")
+	trustedProxies, err := gateway.ParseTrustedProxies(r.String("GATEWAY_TRUSTED_PROXIES", ""))
+	if err != nil {
+		return fmt.Errorf("GATEWAY_TRUSTED_PROXIES: %w", err)
+	}
 	if err := r.Err(); err != nil {
 		return err
 	}
@@ -131,18 +135,19 @@ func run() error {
 	probes.Ready()
 
 	handler := gateway.New(gateway.Config{
-		Auth:         authURL,
-		Wallet:       walletURL,
-		Transfer:     transferURL,
-		Notification: notificationURL,
-		Webhook:      webhookURL,
-		Recon:        reconURL,
-		Feed:         feedURL,
-		Verifier:     gateway.NewVerifier(jwksURL, nil),
-		Limiter:      gateway.NewLimiter(rdb, logger, scale),
-		Denylist:     gateway.NewDenylist(rdb),
-		Signer:       caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
-		Logger:       logger,
+		Auth:           authURL,
+		Wallet:         walletURL,
+		Transfer:       transferURL,
+		Notification:   notificationURL,
+		Webhook:        webhookURL,
+		Recon:          reconURL,
+		Feed:           feedURL,
+		Verifier:       gateway.NewVerifier(jwksURL, nil),
+		Limiter:        gateway.NewLimiter(rdb, logger, scale),
+		Denylist:       gateway.NewDenylist(rdb),
+		Signer:         caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
+		Logger:         logger,
+		TrustedProxies: trustedProxies,
 	})
 
 	srv := httpserver.New(httpserver.Options{

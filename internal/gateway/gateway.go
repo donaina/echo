@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -48,6 +50,11 @@ type Config struct {
 	// so the gateway is never the last one waiting.
 	UpstreamTimeout time.Duration
 	MaxBodyBytes    int64
+
+	// TrustedProxies are the networks whose forwarded address headers are
+	// believed. Empty means the direct peer is the client: a header from an
+	// arbitrary hop is a claim, and a rate limit keyed on a claim is no limit.
+	TrustedProxies []netip.Prefix
 }
 
 // Gateway routes public requests to the services behind them.
@@ -143,7 +150,7 @@ func (g *Gateway) public(pattern string, upstream *url.URL, path, class string, 
 			apperr.Write(w, r, err)
 			return
 		}
-		allowed, retry, err := g.limit(r.Context(), class, clientIP(r))
+		allowed, retry, err := g.limit(r.Context(), class, g.clientIP(r))
 		if err != nil {
 			apperr.Write(w, r, err)
 			return
@@ -328,11 +335,74 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-func clientIP(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+// clientIP is the principal the rate limits are keyed on. The direct peer is
+// the answer unless that peer is a configured proxy; only then are the
+// forwarded headers believed. CF-Connecting-IP wins because Cloudflare
+// overwrites it; X-Forwarded-For is read from the right, skipping hops this
+// process trusts, so a client cannot prepend an address of its choosing.
+func (g *Gateway) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
 		return host
 	}
-	return r.RemoteAddr
+	if !g.trusted(peer) {
+		return peer.String()
+	}
+	if claimed, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
+		return claimed.String()
+	}
+	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(forwarded) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(forwarded[i]))
+		if err != nil || g.trusted(hop) {
+			continue
+		}
+		return hop.String()
+	}
+	return peer.String()
+}
+
+func (g *Gateway) trusted(ip netip.Addr) bool {
+	for _, prefix := range g.cfg.TrustedProxies {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies reads a comma-separated list of CIDRs (or bare
+// addresses, treated as single hosts). An empty value trusts no proxy.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(part); err == nil {
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		addr, err := netip.ParseAddr(part)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither an address nor a CIDR", part)
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	if len(prefixes) == 0 {
+		return nil, fmt.Errorf("no addresses in %q", raw)
+	}
+	return prefixes, nil
 }
 
 func emailFrom(body []byte) string {

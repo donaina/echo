@@ -35,6 +35,13 @@ internal:
   reconURL: http://recon:8086
   feedURL: http://feed:8087
 
+# The networks the gateway will believe forwarded client addresses from (its
+# ingress controller, typically). Empty keys every rate limit on the ingress
+# pod, which is one bucket for the whole internet. Set this to the cluster's
+# ingress or pod CIDR.
+gateway:
+  trustedProxies: "10.0.0.0/8,172.16.0.0/12"
+
 rail:
   mode: sim
   openHourUTC: 0

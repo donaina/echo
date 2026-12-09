@@ -67,6 +67,12 @@ payments.example.com {
 }
 ```
 
+Behind an edge the gateway must rate-limit on the client's address, not the proxy's.
+The compose stack sets `GATEWAY_TRUSTED_PROXIES` to Docker's private ranges, which
+covers Caddy on the same box; a different topology sets it to whatever network the
+edge uses. With it empty the gateway does not believe forwarded headers, and every
+client shares one bucket.
+
 Two operational notes:
 
 - **The demo defaults are not production settings.** `CORE_MODE=mock`,
@@ -75,6 +81,51 @@ Two operational notes:
   still owes (pen test, restore drill, secret rotation).
 - **Back up Postgres.** The ledger is append-only, which makes backups easy and
   the loss of them permanent. `pg_dump` nightly, and rehearse the restore.
+
+### A shared box with an existing edge
+
+When the box already runs another reverse proxy, do not take ports 80/443 for
+Echo. Publish the gateway on loopback and let the edge in front of it proxy;
+[`compose/vps.yml`](compose/vps.yml) does exactly that:
+
+```bash
+TAG=$(git describe --always --dirty) WEBHOOK_SECRET_KEY=$(cat secrets/webhook.key) \
+  docker compose -f deploy/compose/docker-compose.yml \
+                 -f deploy/compose/vps.yml --profile app up -d --wait
+```
+
+The images run as the distroless `nonroot` user (uid 65532), so the files in
+`secrets/` must be readable by it:
+
+```bash
+sudo chgrp -R 65532 secrets
+sudo chmod 750 secrets secrets/* secrets/*/*
+sudo find secrets -type f -exec chmod 640 {} +
+```
+
+Notes from a box running Aeroplane (a self-hosted deploy manager) and a
+Cloudflare tunnel:
+
+- The live Caddyfile is the one inside the Caddy container's bind mount, usually
+  `/opt/aeroplane/data/Caddyfile`, not `/data/Caddyfile` on the host.
+- Aeroplane generates that file in full from its database; a block appended by
+  hand survives until the next regeneration. Keep a copy and re-apply it after
+  any deploy made through Aeroplane:
+
+  ```
+  payments.example.com {
+    tls internal
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8090
+  }
+  ```
+
+  Validate and reload with `docker exec <caddy> caddy validate|reload --config
+  /data/Caddyfile --adapter caddyfile`.
+- A Cloudflare tunnel needs an ingress entry for the hostname
+  (`https://localhost:443`, `noTLSVerify: true`, `originServerName` set to the
+  hostname, so Caddy picks the right site), and a DNS route:
+  `cloudflared tunnel route dns <tunnel-id> payments.example.com`.
 
 ## 3. Kubernetes
 
