@@ -113,7 +113,7 @@ Cloudflare tunnel:
   any deploy made through Aeroplane:
 
   ```
-  payments.eduvrse.co {
+  payments.example.com {
     tls internal
     encode zstd gzip
     reverse_proxy 127.0.0.1:8090
