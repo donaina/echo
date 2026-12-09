@@ -445,6 +445,13 @@ Applied at the gateway, per principal and per route class.
 Exceeded limits return `429` with `Retry-After` in seconds and a problem+json body
 carrying the limit that was hit.
 
+A per-IP limit is only as good as the address it is keyed on. The gateway uses the
+direct peer unless that peer is listed in `GATEWAY_TRUSTED_PROXIES` (a comma-separated
+list of CIDRs); only then does it believe `CF-Connecting-IP`, or the rightmost
+untrusted hop in `X-Forwarded-For`. A header from an unlisted peer is a client claim,
+and keying a limit on a claim is no limit at all. Deployments behind an ingress or a
+tunnel set this variable to the edge's network.
+
 ## What the API deliberately does not offer
 
 - **A balance from the core.** Article X. The platform's balance is the platform's.
