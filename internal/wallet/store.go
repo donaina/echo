@@ -95,7 +95,9 @@ func (s *Store) SystemAccount(ctx context.Context, tenant string, typ ledger.Acc
 
 // PostTransaction writes a transaction and its entries atomically. The
 // database's deferred trigger checks the zero-sum rule again at commit, so a
-// transaction built around the domain is still refused if it is wrong.
+// transaction built around the domain is still refused if it is wrong. It takes
+// no account lock and keeps the caller's timestamps, so only tests that build
+// history use it; a movement goes through withAccountLocks and postWith.
 func (s *Store) PostTransaction(ctx context.Context, t ledger.Transaction) error {
 	if len(t.Entries) == 0 {
 		return apperr.New(apperr.ValidationFailed, "a transaction needs entries")
@@ -180,13 +182,8 @@ func (s *Store) Reverse(ctx context.Context, actor Actor, originalID, correlatio
 			return err
 		}
 
-		if _, err := q.CreateTransaction(ctx, transactionParams(reversal)); err != nil {
+		if err := postWith(ctx, q, reversal); err != nil {
 			return err
-		}
-		for _, e := range reversal.Entries {
-			if _, err := q.CreateEntry(ctx, entryParams(e)); err != nil {
-				return err
-			}
 		}
 		n, err := q.MarkTransactionReversed(ctx, originalID)
 		if err != nil {

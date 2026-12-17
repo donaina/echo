@@ -265,7 +265,12 @@ func (s *Store) withAccountLocks(
 	return mapError(last)
 }
 
+// postWith writes a transaction and its entries. The caller holds the lock of
+// every account the entries touch.
 func postWith(ctx context.Context, q *walletdb.Queries, t ledger.Transaction) error {
+	if err := orderEntries(ctx, q, t.Entries); err != nil {
+		return err
+	}
 	if _, err := q.CreateTransaction(ctx, transactionParams(t)); err != nil {
 		return err
 	}
@@ -275,6 +280,41 @@ func postWith(ctx context.Context, q *walletdb.Queries, t ledger.Transaction) er
 		}
 	}
 	return bindKey(ctx, q, t.ID)
+}
+
+// orderEntries stamps entries strictly after the latest entry of every account
+// they touch. A checkpoint covers everything up to its boundary, so an entry
+// stamped before one would never be counted. The clock alone cannot promise
+// the order: a writer may read it before it waits for a lock, and two
+// processes disagree about the time. The account locks make the latest entry
+// final while this looks.
+func orderEntries(ctx context.Context, q *walletdb.Queries, entries []ledger.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	// The database keeps microseconds; compare in what it will store.
+	at := entries[0].CreatedAt.Truncate(time.Microsecond)
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if seen[e.AccountID] {
+			continue
+		}
+		seen[e.AccountID] = true
+		tip, err := q.LatestEntry(ctx, e.AccountID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !at.After(tip.CreatedAt.Time) {
+			at = tip.CreatedAt.Time.Add(time.Microsecond).UTC()
+		}
+	}
+	for i := range entries {
+		entries[i].CreatedAt = at
+	}
+	return nil
 }
 
 // bindKey commits the request's idempotency key with what it created.
