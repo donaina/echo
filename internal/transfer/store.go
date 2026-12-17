@@ -14,6 +14,7 @@ import (
 
 	apperr "github.com/donaina/echo/internal/platform/errors"
 	"github.com/donaina/echo/internal/platform/events"
+	"github.com/donaina/echo/internal/platform/idempotency"
 	"github.com/donaina/echo/internal/transfer/transferdb"
 )
 
@@ -44,20 +45,36 @@ func (s *Store) Create(ctx context.Context, id, tenant, createdBy, correlationID
 		return Saga{}, fmt.Errorf("transfer: encode request: %w", err)
 	}
 	holdID := id
-	row, err := s.q.CreateSaga(ctx, transferdb.CreateSagaParams{
-		ID:            id,
-		TenantID:      tenant,
-		State:         StateReceived,
-		Request:       payload,
-		CreatedBy:     createdBy,
-		CorrelationID: correlationID,
-		HoldID:        &holdID,
-		Attempts:      0,
+	var row transferdb.TransferSaga
+	err = pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
+		q := s.q.WithTx(db)
+		var err error
+		row, err = q.CreateSaga(ctx, transferdb.CreateSagaParams{
+			ID:            id,
+			TenantID:      tenant,
+			State:         StateReceived,
+			Request:       payload,
+			CreatedBy:     createdBy,
+			CorrelationID: correlationID,
+			HoldID:        &holdID,
+			Attempts:      0,
+		})
+		if err != nil {
+			return err
+		}
+		return bindKey(ctx, q, id)
 	})
 	if err != nil {
 		return Saga{}, fmt.Errorf("transfer: create saga: %w", err)
 	}
 	return sagaFromRow(row)
+}
+
+// bindKey commits the request's idempotency key with what it created.
+func bindKey(ctx context.Context, q *transferdb.Queries, resourceID string) error {
+	return idempotency.Bind(ctx, resourceID, func(ctx context.Context, id, resource string) (int64, error) {
+		return q.BindIdempotencyKey(ctx, transferdb.BindIdempotencyKeyParams{ID: id, ResourceID: resource})
+	})
 }
 
 // Get returns one saga.

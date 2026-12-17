@@ -2,12 +2,15 @@ package idempotency
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/donaina/echo/internal/platform/caller"
 )
 
 func TestFingerprintCanonicalisesTheBody(t *testing.T) {
@@ -82,6 +85,79 @@ func (f *fakeBackend) Complete(_ context.Context, id string, status int, body []
 	return nil
 }
 
+func (f *fakeBackend) Release(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.records, id)
+	return nil
+}
+
+// as puts a verified identity on req, the way the caller middleware does, and
+// an assertion header that differs on every request, the way a real one does.
+func as(req *http.Request, service, subject string) *http.Request {
+	assertion++
+	req.Header.Set(caller.Header, fmt.Sprintf(`{"service":%q,"sub":%q,"iat":%d}`, service, subject, assertion))
+	return req.WithContext(caller.WithIdentity(req.Context(),
+		caller.Identity{Service: service, Subject: subject, Issued: assertion}))
+}
+
+var assertion int64
+
+func TestMiddlewareScopesKeysToThePrincipal(t *testing.T) {
+	var calls int
+	handler := NewMiddleware(newFakeBackend(), nil).Handler(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusCreated) }))
+	send := func(service, subject string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/transfers", strings.NewReader(`{}`))
+		if service != "" {
+			req = as(req, service, subject)
+		}
+		req.Header.Set("Idempotency-Key", "k")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	send("gateway", "alice")
+	if rec := send("gateway", "alice"); calls != 1 || rec.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("the same principal's retry ran again: calls %d", calls)
+	}
+	send("gateway", "bob")
+	send("transfer", "alice")
+	if calls != 3 {
+		t.Fatalf("calls = %d, want 3: another principal's key is another key", calls)
+	}
+	// No verified identity means a wiring mistake: refuse, never share a scope.
+	if rec := send("", ""); rec.Code != http.StatusUnauthorized || calls != 3 {
+		t.Fatalf("unverified caller = %d, calls %d", rec.Code, calls)
+	}
+}
+
+func TestMiddlewareDoesNotStoreAServerFailure(t *testing.T) {
+	var calls int
+	handler := NewMiddleware(newFakeBackend(), nil).Handler(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+		}))
+	for i, want := range []int{http.StatusInternalServerError, http.StatusCreated, http.StatusCreated} {
+		req := as(httptest.NewRequest(http.MethodPost, "/transfers", strings.NewReader(`{}`)), "gateway", "alice")
+		req.Header.Set("Idempotency-Key", "k")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("attempt %d = %d, want %d", i+1, rec.Code, want)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
 func TestMiddlewareReplaysAndRefuses(t *testing.T) {
 	backend := newFakeBackend()
 	mw := NewMiddleware(backend, nil)
@@ -96,7 +172,7 @@ func TestMiddlewareReplaysAndRefuses(t *testing.T) {
 
 	do := func(key, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/wallets/x/fund", strings.NewReader(body))
-		req.Header.Set("X-Echo-Caller", "test")
+		req = as(req, "gateway", "test")
 		req.Header.Set("Idempotency-Key", key)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -131,7 +207,7 @@ func TestMiddlewareReplaysAndRefuses(t *testing.T) {
 	}
 
 	missing := httptest.NewRequest(http.MethodPost, "/wallets/x/fund", strings.NewReader(`{}`))
-	missing.Header.Set("X-Echo-Caller", "test")
+	missing = as(missing, "gateway", "test")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, missing)
 	if rec.Code != http.StatusBadRequest {
@@ -141,8 +217,8 @@ func TestMiddlewareReplaysAndRefuses(t *testing.T) {
 
 func TestMiddlewareRefusesWhileTheFirstIsRunning(t *testing.T) {
 	backend := newFakeBackend()
-	backend.records["test|POST /wallets/x/fund|k"] = Record{
-		ID: "test|POST /wallets/x/fund|k", Fingerprint: Fingerprint("POST", "/wallets/x/fund", []byte(`{}`)),
+	backend.records["gateway|test|POST /wallets/x/fund|k"] = Record{
+		ID: "gateway|test|POST /wallets/x/fund|k", Fingerprint: Fingerprint("POST", "/wallets/x/fund", []byte(`{}`)),
 		Status: "in_progress", ExpiresAt: time.Now().Add(time.Hour),
 	}
 	handler := NewMiddleware(backend, nil).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -150,7 +226,7 @@ func TestMiddlewareRefusesWhileTheFirstIsRunning(t *testing.T) {
 	}))
 
 	req := httptest.NewRequest(http.MethodPost, "/wallets/x/fund", strings.NewReader(`{}`))
-	req.Header.Set("X-Echo-Caller", "test")
+	req = as(req, "gateway", "test")
 	req.Header.Set("Idempotency-Key", "k")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
