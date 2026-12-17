@@ -81,6 +81,10 @@ A checkpoint is created only by a job that locks the account and computes the ex
 balance from scratch. An integrity job recomputes and compares; a checkpoint that
 disagrees is deleted, not repaired.
 
+Every writer stamps its entries strictly after the latest entry of each account they
+touch, while holding those accounts' locks. "After the boundary" therefore means
+"written after the checkpoint", whatever a process's clock says.
+
 **There is no stored balance column, ever.** A checkpoint is a different object: it is
 a boundary plus an exact total, verified, and disposable. The rule that distinguishes
 them is simple — if a value can be wrong and nobody notices, it is a cache and it is

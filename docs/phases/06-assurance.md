@@ -53,7 +53,9 @@ SLOs the pilot is judged against.
   key length panicked. Both are fixed by bounding the parsed parameters; the
   seed is checked in.
 - **Checkpoints**: built as the document describes. A checkpoint is written
-  under the account lock at the account's tip; derivation is checkpoint plus
+  under the account lock at the account's tip. Every writer stamps its entries
+  strictly after that tip, under the same lock, so none can land behind a
+  boundary whatever its process's clock says; derivation is checkpoint plus
   the entries after it; the integrity sweep recomputes from scratch and
   **deletes** a checkpoint that disagrees, then reports it. A property test
   posts random movements with checkpoints at random points and asserts
