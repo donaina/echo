@@ -55,7 +55,7 @@ func (s *Store) PlaceReviewHold(ctx context.Context, actor Actor, holdID, accoun
 			return err
 		}
 		out = holdFromRow(row)
-		return nil
+		return bindKey(ctx, q, holdID)
 	})
 	if err != nil {
 		return ledger.Hold{}, err

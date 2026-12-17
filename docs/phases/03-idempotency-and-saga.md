@@ -129,6 +129,12 @@ Received               (validated at creation: currency, amount, participants)
   → Completed          (or → Compensating on a rejection, → Resolving on unknown)
 ```
 
+As built, the idempotency key is bound to what it created: the money transaction writes
+the new transaction's, hold's or saga's id to `idempotency_keys.resource_id`. An
+in-progress key without one therefore proves nothing happened. It is given up after a
+`5xx`, or after a minute if its process died, and a slow original that lost its key
+rolls back. A key with a `resource_id` is never run again.
+
 As built, validation happens before the saga exists, and `Debiting` and `Crediting`
 collapse into `debited`: the capture is itself a persisted state, so a worker that
 dies between the capture and the remote call resumes at the credit without a second

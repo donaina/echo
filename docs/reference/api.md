@@ -28,11 +28,16 @@ truth; this document is the reasoning and the parts a schema cannot express.
 Every endpoint that can move money or create money-bearing state requires an
 `Idempotency-Key`.
 
-- The key is scoped to the authenticated principal and the route.
+- The key is scoped to the authenticated principal and the route. The principal is the
+  verified service and subject, never the signed assertion itself: that carries
+  timestamps, so it differs on every retry.
 - Same key, same body → the original response is replayed with
   `Idempotent-Replayed: true`.
 - Same key, different body → `422 idempotency_key_reused`.
 - Same key while the first is still running → `409 request_in_progress`.
+- A `5xx` is not stored. If nothing was committed, the same key runs the request again;
+  if the work did commit but its response was lost, the key answers
+  `409 request_in_progress` and never runs it twice.
 - Keys live 24 hours by default. Clients must not retry beyond that window with the
   same key expecting replay; they must query the resource instead.
 

@@ -98,7 +98,9 @@ func TestHTTPCreatesAndReadsASaga(t *testing.T) {
 		t.Fatalf("links = %v", created.Links)
 	}
 
-	// The same key and intent replays the same saga and creates no second one.
+	// The same key and intent replays the same saga and creates no second one,
+	// even when the retry's caller assertion carries a later timestamp.
+	time.Sleep(1100 * time.Millisecond)
 	status, raw = callTransfer(t, srv, http.MethodPost, "/transfers",
 		`{ "currency": "NGN", "amount_minor": 250, "reference": "rent", "destination": "0123456789", "from_account": "`+account+`" }`,
 		key)

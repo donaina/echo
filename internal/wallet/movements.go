@@ -14,6 +14,7 @@ import (
 
 	"github.com/donaina/echo/internal/ledger"
 	apperr "github.com/donaina/echo/internal/platform/errors"
+	"github.com/donaina/echo/internal/platform/idempotency"
 	"github.com/donaina/echo/internal/wallet/walletdb"
 )
 
@@ -273,7 +274,14 @@ func postWith(ctx context.Context, q *walletdb.Queries, t ledger.Transaction) er
 			return err
 		}
 	}
-	return nil
+	return bindKey(ctx, q, t.ID)
+}
+
+// bindKey commits the request's idempotency key with what it created.
+func bindKey(ctx context.Context, q *walletdb.Queries, resourceID string) error {
+	return idempotency.Bind(ctx, resourceID, func(ctx context.Context, id, resource string) (int64, error) {
+		return q.BindIdempotencyKey(ctx, walletdb.BindIdempotencyKeyParams{ID: id, ResourceID: resource})
+	})
 }
 
 func newTransaction(tenant string, op ledger.OperationType, reference, by, correlationID string) ledger.NewTransaction {
