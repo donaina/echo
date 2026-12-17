@@ -57,6 +57,12 @@ so this stage is mostly integration rather than invention.
   switch's duplicate code (`94`) is probable-duplicate and goes to enquiry, never
   to failure. Capture pays the **rail settlement account**, not the core's, because
   the counterparty that received the money is the switch.
+- **An outbound instruction is recorded before it is sent, and sent at most once.** The
+  row is written as `unknown`; a step that runs again finds it and asks the switch,
+  naming the session it went out in. A closed session or a failed name enquiry can
+  reject a transfer only while no such row exists. If the worker died around the send
+  and the switch cannot say, the saga waits in `resolving`: it neither refunds nor
+  sends again.
 - **Inbound is deduped on the rail's identity** `(session, direction, instruction)`
   in `rail_instructions`, and the wallet credit is idempotent on the instruction
   id. A duplicate delivery answers the same success and credits nothing. A

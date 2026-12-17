@@ -7,6 +7,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"time"
@@ -92,8 +93,15 @@ type CreditResult struct {
 	Detail    string
 }
 
+// ErrNotSent marks a Credit error from before anything could reach the
+// destination. The step is safe to run again; every other error is Unknown.
+var ErrNotSent = errors.New("not sent")
+
+func notSent(err error) error { return fmt.Errorf("%w: %w", ErrNotSent, err) }
+
 // Destination is the remote side of a transfer. Both methods must be safe to
-// call more than once with the same reference.
+// call more than once with the same reference. Credit may answer Rejected only
+// when no attempt with that reference can have moved money.
 type Destination interface {
 	Credit(ctx context.Context, req CreditRequest) (CreditResult, error)
 	Enquiry(ctx context.Context, reference string) (CreditResult, error)
@@ -274,6 +282,10 @@ func (o *Orchestrator) credit(ctx context.Context, log *slog.Logger, s Saga) {
 		AmountMinor: s.Request.AmountMinor,
 		Currency:    s.Request.Currency,
 	})
+	if errors.Is(err, ErrNotSent) {
+		o.retry(ctx, log, s, err)
+		return
+	}
 	if err != nil {
 		// A transport error is Unknown, never Rejected (Article VII).
 		log.WarnContext(ctx, "destination outcome unknown", "err", err)

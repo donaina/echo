@@ -23,6 +23,12 @@ ON CONFLICT (session_id, direction, instruction_id) DO NOTHING;
 SELECT * FROM rail_instructions
 WHERE session_id = $1 AND direction = $2 AND instruction_id = $3;
 
+-- name: GetOutboundInstruction :one
+SELECT * FROM rail_instructions
+WHERE direction = 'outbound' AND instruction_id = $1
+ORDER BY created_at
+LIMIT 1;
+
 -- name: UpdateRailInstruction :exec
 UPDATE rail_instructions
 SET status = sqlc.arg(new_status), rail_ref = sqlc.arg(rail_ref), code = sqlc.arg(code),

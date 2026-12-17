@@ -95,6 +95,36 @@ func (q *Queries) EnsureRailSession(ctx context.Context, arg EnsureRailSessionPa
 	return i, err
 }
 
+const getOutboundInstruction = `-- name: GetOutboundInstruction :one
+SELECT id, session_id, direction, instruction_id, reference_number, account_id, destination_account, amount_minor, currency, status, rail_ref, code, detail, created_at, updated_at FROM rail_instructions
+WHERE direction = 'outbound' AND instruction_id = $1
+ORDER BY created_at
+LIMIT 1
+`
+
+func (q *Queries) GetOutboundInstruction(ctx context.Context, instructionID string) (RailInstruction, error) {
+	row := q.db.QueryRow(ctx, getOutboundInstruction, instructionID)
+	var i RailInstruction
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.Direction,
+		&i.InstructionID,
+		&i.ReferenceNumber,
+		&i.AccountID,
+		&i.DestinationAccount,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.Status,
+		&i.RailRef,
+		&i.Code,
+		&i.Detail,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getRailInstruction = `-- name: GetRailInstruction :one
 SELECT id, session_id, direction, instruction_id, reference_number, account_id, destination_account, amount_minor, currency, status, rail_ref, code, detail, created_at, updated_at FROM rail_instructions
 WHERE session_id = $1 AND direction = $2 AND instruction_id = $3

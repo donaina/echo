@@ -119,6 +119,19 @@ func (s *Store) Instruction(ctx context.Context, sessionID, direction, instructi
 	return instructionFromRow(row), nil
 }
 
+// OutboundInstruction looks up what was sent for a transfer, whichever session
+// it went out in.
+func (s *Store) OutboundInstruction(ctx context.Context, instructionID string) (RailInstruction, error) {
+	row, err := s.q.GetOutboundInstruction(ctx, instructionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RailInstruction{}, ErrNotFound
+	}
+	if err != nil {
+		return RailInstruction{}, fmt.Errorf("transfer: get outbound instruction: %w", err)
+	}
+	return instructionFromRow(row), nil
+}
+
 // UpdateInstruction records the switch's answer.
 func (s *Store) UpdateInstruction(ctx context.Context, id, status, railRef, code, detail string) error {
 	return s.q.UpdateRailInstruction(ctx, transferdb.UpdateRailInstructionParams{
