@@ -2,7 +2,12 @@
 SHELL := bash
 
 GO      ?= go
-COMPOSE := docker compose -f deploy/compose/docker-compose.yml
+# Compose reads every service's variables, even for a command that starts only
+# the infrastructure, and the webhook key has no default on purpose. Postgres,
+# NATS and Redis never read it, so these commands pass the local key when there
+# is one and a value no webhook would accept when there is not.
+COMPOSE := WEBHOOK_SECRET_KEY="$${WEBHOOK_SECRET_KEY:-$$(cat secrets/webhook.key 2>/dev/null || echo not-a-key-infra-only)}" \
+	docker compose -f deploy/compose/docker-compose.yml
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 
 SERVICES    := gateway auth wallet transfer notification webhook recon feed

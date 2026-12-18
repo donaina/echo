@@ -41,6 +41,10 @@ jobs:
   migrate:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # Compose requires the webhook key to read the file at all; this job
+      # starts only Postgres, which never reads it.
+      WEBHOOK_SECRET_KEY: not-a-key-ci-migrate-only
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
