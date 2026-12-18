@@ -51,9 +51,13 @@ so this stage is mostly integration rather than invention.
 - **Sessions are announced by the switch.** `POST /rail/sessions` records one;
   an inbound for a session the platform was never told about is refused rather than
   invented, so a misconfigured switch is visible. Outbound outside the session is
-  not sent, and the saga fails with the hold released.
+  refused before the hold is taken. A session that closes between the hold and the
+  send still fails the saga, and the debit is reversed.
 - **The outbound path is an ordinary customer transfer.** Name enquiry happens
-  before the hold is taken; a failed enquiry rejects without touching money; the
+  before the hold is taken; a failed enquiry, a timeout included, rejects without
+  touching money. The switch's enquiry reference is kept in `name_enquiries` and
+  named by the send, which does not ask again; the account holder's name is not
+  kept; the
   switch's duplicate code (`94`) is probable-duplicate and goes to enquiry, never
   to failure. Capture pays the **rail settlement account**, not the core's, because
   the counterparty that received the money is the switch.

@@ -107,6 +107,14 @@ type Destination interface {
 	Enquiry(ctx context.Context, reference string) (CreditResult, error)
 }
 
+// Screener is a destination that can refuse a transfer before any money
+// moves. Screen returns a *Rejection to refuse; any other error is retried.
+// It runs before the hold, and again if the hold is retried, so it must be
+// safe to repeat.
+type Screener interface {
+	Screen(ctx context.Context, req CreditRequest) error
+}
+
 // Wallet is the part of the wallet service the saga needs. Every method is
 // idempotent, which is what makes a retry safe.
 type Wallet interface {
@@ -247,6 +255,16 @@ func (o *Orchestrator) step(ctx context.Context, s Saga) {
 }
 
 func (o *Orchestrator) reserve(ctx context.Context, log *slog.Logger, s Saga) {
+	if screener, ok := o.destination.(Screener); ok {
+		if err := screener.Screen(ctx, creditRequest(s)); err != nil {
+			if rej, ok := asRejection(err); ok {
+				o.fail(ctx, log, s, StateReceived, rej.Code)
+				return
+			}
+			o.retry(ctx, log, s, err)
+			return
+		}
+	}
 	err := o.wallet.Hold(ctx, s.ID, s.Request.FromAccount, s.Request.AmountMinor,
 		s.Request.Currency, s.Request.Reference, o.HoldTTL)
 	if err != nil {
@@ -275,13 +293,7 @@ func (o *Orchestrator) debit(ctx context.Context, log *slog.Logger, s Saga) {
 }
 
 func (o *Orchestrator) credit(ctx context.Context, log *slog.Logger, s Saga) {
-	result, err := o.destination.Credit(ctx, CreditRequest{
-		Reference:   s.ID,
-		Source:      s.Request.FromAccount,
-		Destination: s.Request.Destination,
-		AmountMinor: s.Request.AmountMinor,
-		Currency:    s.Request.Currency,
-	})
+	result, err := o.destination.Credit(ctx, creditRequest(s))
 	if errors.Is(err, ErrNotSent) {
 		o.retry(ctx, log, s, err)
 		return
@@ -299,6 +311,16 @@ func (o *Orchestrator) credit(ctx context.Context, log *slog.Logger, s Saga) {
 		o.advance(ctx, log, s, StateDebited, StateCompensating, nil, nil)
 	default:
 		o.advance(ctx, log, s, StateDebited, StateResolving, nil, nil)
+	}
+}
+
+func creditRequest(s Saga) CreditRequest {
+	return CreditRequest{
+		Reference:   s.ID,
+		Source:      s.Request.FromAccount,
+		Destination: s.Request.Destination,
+		AmountMinor: s.Request.AmountMinor,
+		Currency:    s.Request.Currency,
 	}
 }
 

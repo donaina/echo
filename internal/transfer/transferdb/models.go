@@ -43,6 +43,12 @@ type IdempotencyKey struct {
 	ExpiresAt          pgtype.Timestamptz
 }
 
+type NameEnquiry struct {
+	TransferID string
+	EnquiryRef string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Outbox struct {
 	ID            string
 	TenantID      string

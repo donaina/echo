@@ -19,11 +19,13 @@ type probeRail struct {
 	enquiryDown  bool
 	dieOnSend    bool // the worker dies between deciding to send and sending
 	transfers    int
+	enquiries    int
 	sentSession  string
 	askedSession string
 }
 
 func (r *probeRail) NameEnquiry(ctx context.Context, account, bank string) (rail.Enquiry, error) {
+	r.enquiries++
 	if r.enquiryDown {
 		return rail.Enquiry{}, errors.New("name enquiry timed out")
 	}
@@ -65,9 +67,26 @@ func newRailRig(t *testing.T) *railRig {
 	return &railRig{fixture: f, sim: sim, cal: cal, dest: dest, orch: orch}
 }
 
-// lostAttempt runs the credit step as a worker that dies before it records
-// what the switch said: the saga is still debited, and will run it again.
-func (r *railRig) lostAttempt(s transfer.Saga) {
+// lostAttempt takes the saga to debited, as a worker does, then runs the
+// credit step as one that dies before it records what the switch said: the
+// saga is still debited, and will run it again.
+func (r *railRig) lostAttempt(t *testing.T, s transfer.Saga) {
+	t.Helper()
+	for range 10 {
+		got, err := r.store.Get(context.Background(), s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State == transfer.StateDebited {
+			break
+		}
+		if got.State != transfer.StateReceived && got.State != transfer.StateReserved {
+			t.Fatalf("state = %s before the credit step", got.State)
+		}
+		if _, err := r.orch.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	defer func() { _ = recover() }()
 	_, _ = r.dest.Credit(context.Background(), transfer.CreditRequest{
 		Reference: s.ID, Source: s.Request.FromAccount, Destination: s.Request.Destination,
@@ -108,7 +127,7 @@ func TestSentInstructionIsNeverRefundedOnAGuess(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRailRig(t)
 			s := r.create(t, "alice", 2_000)
-			r.lostAttempt(s)
+			r.lostAttempt(t, s)
 			if !r.sim.Applied(s.ID) {
 				t.Fatal("the lost attempt did not reach the switch")
 			}
@@ -133,7 +152,7 @@ func TestUnconfirmedSendParks(t *testing.T) {
 	r := newRailRig(t)
 	s := r.create(t, "alice", 2_000)
 	r.sim.dieOnSend = true
-	r.lostAttempt(s)
+	r.lostAttempt(t, s)
 	r.sim.dieOnSend = false
 
 	if got := r.drive(t, s.ID); got.State != transfer.StateResolving {
