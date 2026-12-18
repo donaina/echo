@@ -29,6 +29,14 @@ WHERE direction = 'outbound' AND instruction_id = $1
 ORDER BY created_at
 LIMIT 1;
 
+-- name: SaveNameEnquiry :exec
+INSERT INTO name_enquiries (transfer_id, enquiry_ref)
+VALUES ($1, $2)
+ON CONFLICT (transfer_id) DO NOTHING;
+
+-- name: GetNameEnquiry :one
+SELECT enquiry_ref FROM name_enquiries WHERE transfer_id = $1;
+
 -- name: UpdateRailInstruction :exec
 UPDATE rail_instructions
 SET status = sqlc.arg(new_status), rail_ref = sqlc.arg(rail_ref), code = sqlc.arg(code),

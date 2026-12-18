@@ -12,8 +12,9 @@ import (
 	"github.com/donaina/echo/internal/transfer/rail"
 )
 
-// RailDestination is the saga's view of the switch. It performs name enquiry
-// before money moves, sends the instruction, and turns the switch's answer
+// RailDestination is the saga's view of the switch. It screens a transfer
+// before money moves (the session is open, name enquiry answers), sends the
+// instruction, and turns the switch's answer
 // into applied, rejected or unknown — with a duplicate code treated as
 // probable-duplicate, not failure.
 type RailDestination struct {
@@ -29,8 +30,34 @@ func NewRailDestination(r rail.Rail, cal *Calendar, store *Store, bank string, l
 	return &RailDestination{rail: r, cal: cal, store: store, bank: bank, logger: logger}
 }
 
-// Credit sends one outbound instruction, after name enquiry, and sends it at
-// most once. The instruction is recorded before it goes out, so a step that
+// Screen refuses a transfer the switch would refuse for a reason known before
+// any money moves: the session is closed, or name enquiry does not answer for
+// the account. An enquiry that fails for any reason, a timeout included,
+// refuses it; nothing has moved, so nothing is unknown. The answer is kept
+// for the instruction's lifetime.
+func (d *RailDestination) Screen(ctx context.Context, req CreditRequest) error {
+	_, open, err := d.cal.Open(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	if !open {
+		return &Rejection{Code: "rail_closed", Detail: "the rail session is not open"}
+	}
+	switch _, err := d.store.NameEnquiry(ctx, req.Reference); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	enquiry, err := d.rail.NameEnquiry(ctx, req.Destination, d.bank)
+	if err != nil {
+		return &Rejection{Code: "name_enquiry_failed", Detail: err.Error()}
+	}
+	return d.store.SaveNameEnquiry(ctx, req.Reference, enquiry.Ref)
+}
+
+// Credit sends one outbound instruction, named by its screened enquiry, and
+// sends it at most once. The instruction is recorded before it goes out, so a step that
 // runs again finds the record and asks the switch what happened. It never
 // decides afresh: a closed session or a failed name enquiry says nothing
 // about money an earlier attempt may have moved.
@@ -54,10 +81,19 @@ func (d *RailDestination) Credit(ctx context.Context, req CreditRequest) (Credit
 			Detail: "the rail session is not open"}, nil
 	}
 
-	enquiry, err := d.rail.NameEnquiry(ctx, req.Destination, d.bank)
+	enquiryRef, err := d.store.NameEnquiry(ctx, req.Reference)
+	if errors.Is(err, ErrNotFound) {
+		// Screened before this check existed. Nothing is recorded, so
+		// nothing was sent: refusing it here is still safe.
+		enquiry, eerr := d.rail.NameEnquiry(ctx, req.Destination, d.bank)
+		if eerr != nil {
+			return CreditResult{Status: Rejected, Code: "name_enquiry_failed",
+				Detail: eerr.Error()}, nil
+		}
+		enquiryRef, err = enquiry.Ref, nil
+	}
 	if err != nil {
-		return CreditResult{Status: Rejected, Code: "name_enquiry_failed",
-			Detail: err.Error()}, nil
+		return CreditResult{}, notSent(err)
 	}
 
 	ins, created, err := d.recordIntent(ctx, session.ID, req)
@@ -79,7 +115,7 @@ func (d *RailDestination) Credit(ctx context.Context, req CreditRequest) (Credit
 		Currency:           req.Currency,
 		Narration:          "Transfer " + req.Reference,
 		ReferenceNumber:    req.Reference,
-		NameEnquiryRef:     enquiry.Name,
+		NameEnquiryRef:     enquiryRef,
 	})
 	if err != nil {
 		// A transport failure is unknown: the switch may have applied it.

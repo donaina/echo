@@ -54,7 +54,11 @@ func (s *Simulator) NameEnquiry(_ context.Context, accountNumber, bankCode strin
 	if len(accountNumber) >= 4 && accountNumber[len(accountNumber)-4:] == "0000" {
 		return Enquiry{}, errors.New("rail: no such account")
 	}
-	return Enquiry{Name: "ACCOUNT HOLDER " + accountNumber[len(accountNumber)-4:], BankCode: bankCode}, nil
+	return Enquiry{
+		Ref:      "ne-" + bankCode + "-" + accountNumber,
+		Name:     "ACCOUNT HOLDER " + accountNumber[len(accountNumber)-4:],
+		BankCode: bankCode,
+	}, nil
 }
 
 // Transfer applies or refuses per the script.

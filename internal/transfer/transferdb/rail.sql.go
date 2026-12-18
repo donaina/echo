@@ -95,6 +95,17 @@ func (q *Queries) EnsureRailSession(ctx context.Context, arg EnsureRailSessionPa
 	return i, err
 }
 
+const getNameEnquiry = `-- name: GetNameEnquiry :one
+SELECT enquiry_ref FROM name_enquiries WHERE transfer_id = $1
+`
+
+func (q *Queries) GetNameEnquiry(ctx context.Context, transferID string) (string, error) {
+	row := q.db.QueryRow(ctx, getNameEnquiry, transferID)
+	var enquiry_ref string
+	err := row.Scan(&enquiry_ref)
+	return enquiry_ref, err
+}
+
 const getOutboundInstruction = `-- name: GetOutboundInstruction :one
 SELECT id, session_id, direction, instruction_id, reference_number, account_id, destination_account, amount_minor, currency, status, rail_ref, code, detail, created_at, updated_at FROM rail_instructions
 WHERE direction = 'outbound' AND instruction_id = $1
@@ -321,6 +332,22 @@ func (q *Queries) RailInstructionsForSession(ctx context.Context, sessionID stri
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveNameEnquiry = `-- name: SaveNameEnquiry :exec
+INSERT INTO name_enquiries (transfer_id, enquiry_ref)
+VALUES ($1, $2)
+ON CONFLICT (transfer_id) DO NOTHING
+`
+
+type SaveNameEnquiryParams struct {
+	TransferID string
+	EnquiryRef string
+}
+
+func (q *Queries) SaveNameEnquiry(ctx context.Context, arg SaveNameEnquiryParams) error {
+	_, err := q.db.Exec(ctx, saveNameEnquiry, arg.TransferID, arg.EnquiryRef)
+	return err
 }
 
 const updateRailInstruction = `-- name: UpdateRailInstruction :exec

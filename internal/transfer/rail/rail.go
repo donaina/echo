@@ -26,8 +26,10 @@ func (s Status) String() string {
 	}
 }
 
-// Enquiry is the answer to "who owns this account?".
+// Enquiry is the answer to "who owns this account?". Ref is the switch's
+// reference for that answer, which an outbound transfer names.
 type Enquiry struct {
+	Ref      string
 	Name     string
 	BankCode string
 }

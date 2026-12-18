@@ -132,6 +132,29 @@ func (s *Store) OutboundInstruction(ctx context.Context, instructionID string) (
 	return instructionFromRow(row), nil
 }
 
+// SaveNameEnquiry keeps the switch's enquiry reference for a transfer. The
+// first answer stands.
+func (s *Store) SaveNameEnquiry(ctx context.Context, transferID, ref string) error {
+	if err := s.q.SaveNameEnquiry(ctx, transferdb.SaveNameEnquiryParams{
+		TransferID: transferID, EnquiryRef: ref,
+	}); err != nil {
+		return fmt.Errorf("transfer: save name enquiry: %w", err)
+	}
+	return nil
+}
+
+// NameEnquiry returns the switch's enquiry reference for a transfer.
+func (s *Store) NameEnquiry(ctx context.Context, transferID string) (string, error) {
+	ref, err := s.q.GetNameEnquiry(ctx, transferID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("transfer: get name enquiry: %w", err)
+	}
+	return ref, nil
+}
+
 // UpdateInstruction records the switch's answer.
 func (s *Store) UpdateInstruction(ctx context.Context, id, status, railRef, code, detail string) error {
 	return s.q.UpdateRailInstruction(ctx, transferdb.UpdateRailInstructionParams{
