@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/oklog/ulid/v2"
 
@@ -25,7 +26,9 @@ import (
 // PlaceReviewHold stops money without moving it: a hold that never expires and
 // that no automatic process may capture. Available balance falls by the amount
 // until the back office releases it.
-func (s *Store) PlaceReviewHold(ctx context.Context, actor Actor, holdID, accountID string, amount ledger.AmountMinor, currency, reference string) (ledger.Hold, error) {
+//
+// Each audit record is written in the same transaction as the hold.
+func (s *Store) PlaceReviewHold(ctx context.Context, actor Actor, holdID, accountID string, amount ledger.AmountMinor, currency, reference string, audits ...auditRecord) (ledger.Hold, error) {
 	var out ledger.Hold
 	err := s.withAccountLocks(ctx, []string{accountID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
 		acc := locked[accountID]
@@ -55,6 +58,9 @@ func (s *Store) PlaceReviewHold(ctx context.Context, actor Actor, holdID, accoun
 			return err
 		}
 		out = holdFromRow(row)
+		if err := writeAudits(ctx, q, actor, audits); err != nil {
+			return err
+		}
 		return bindKey(ctx, q, holdID)
 	})
 	if err != nil {
@@ -87,16 +93,13 @@ func (s *Service) PlaceReviewHold(ctx context.Context, actor Actor, cmd ReviewHo
 	if cmd.Reason == "" {
 		return ledger.Hold{}, validation("reason", "a command must say why")
 	}
-	hold, err := s.store.PlaceReviewHold(ctx, actor, ulid.Make().String(), accountID,
-		ledger.AmountMinor(cmd.AmountMinor), cmd.Currency, cmd.Reference)
-	if err != nil {
-		return ledger.Hold{}, err
-	}
-	s.audit(ctx, actor, "transfer.placeHoldForReview", accountID, map[string]any{
-		"hold_id": hold.ID, "amount_minor": cmd.AmountMinor, "currency": cmd.Currency,
-		"reason": cmd.Reason,
-	})
-	return hold, nil
+	holdID := ulid.Make().String()
+	return s.store.PlaceReviewHold(ctx, actor, holdID, accountID,
+		ledger.AmountMinor(cmd.AmountMinor), cmd.Currency, cmd.Reference,
+		auditRecord{Action: "transfer.placeHoldForReview", Subject: accountID, Detail: map[string]any{
+			"hold_id": holdID, "amount_minor": cmd.AmountMinor, "currency": cmd.Currency,
+			"reason": cmd.Reason,
+		}})
 }
 
 // ReleaseReviewHold returns the money to available.
@@ -108,14 +111,9 @@ func (s *Service) ReleaseReviewHold(ctx context.Context, actor Actor, holdID, re
 	if reason == "" {
 		return ledger.Hold{}, validation("reason", "a command must say why")
 	}
-	hold, err := s.store.Release(ctx, actor, id)
-	if err != nil {
-		return ledger.Hold{}, err
-	}
-	s.audit(ctx, actor, "transfer.releaseReviewHold", hold.AccountID, map[string]any{
-		"hold_id": id, "reason": reason,
+	return s.store.Release(ctx, actor, id, auditRecord{
+		Action: "transfer.releaseReviewHold", Detail: map[string]any{"hold_id": id, "reason": reason},
 	})
-	return hold, nil
 }
 
 // Statement is a generated document.
@@ -170,23 +168,33 @@ func (s *Service) RequestStatement(ctx context.Context, actor Actor, accountID s
 	if err != nil {
 		return Statement{}, err
 	}
-	if _, err := s.store.q.CreateStatement(ctx, walletdb.CreateStatementParams{
-		ID: statementID, AccountID: id,
-		FromDate: pgtype.Date{Time: from, Valid: true},
-		ToDate:   pgtype.Date{Time: to, Valid: true},
-	}); err != nil {
-		return Statement{}, mapError(err)
-	}
 	totalsJSON, _ := json.Marshal(totals)
-	if err := s.store.q.FinishStatement(ctx, walletdb.FinishStatementParams{
-		ID: statementID, Status: "ready", Path: &path, Totals: totalsJSON,
-	}); err != nil {
+	// The record and its audit row commit together. A rendered file that no
+	// committed record points at is never served.
+	err = pgx.BeginFunc(ctx, s.store.pool, func(db pgx.Tx) error {
+		q := s.store.q.WithTx(db)
+		if _, err := q.CreateStatement(ctx, walletdb.CreateStatementParams{
+			ID: statementID, AccountID: id,
+			FromDate: pgtype.Date{Time: from, Valid: true},
+			ToDate:   pgtype.Date{Time: to, Valid: true},
+		}); err != nil {
+			return err
+		}
+		if err := q.FinishStatement(ctx, walletdb.FinishStatementParams{
+			ID: statementID, Status: "ready", Path: &path, Totals: totalsJSON,
+		}); err != nil {
+			return err
+		}
+		return writeAudits(ctx, q, actor, []auditRecord{{
+			Action: "statement.request", Subject: id, Detail: map[string]any{
+				"statement_id": statementID, "from": from.Format("2006-01-02"),
+				"to": to.Format("2006-01-02"), "reason": reason,
+			},
+		}})
+	})
+	if err != nil {
 		return Statement{}, mapError(err)
 	}
-	s.audit(ctx, actor, "statement.request", id, map[string]any{
-		"statement_id": statementID, "from": from.Format("2006-01-02"),
-		"to": to.Format("2006-01-02"), "reason": reason,
-	})
 	return Statement{
 		ID: statementID, AccountID: id, From: from, To: to,
 		Status: "ready", Path: path, Totals: totals,
@@ -244,10 +252,26 @@ func (s *Service) Statement(ctx context.Context, actor Actor, id string) (Statem
 	return out, nil
 }
 
-func (s *Service) audit(ctx context.Context, actor Actor, action, subject string, detail map[string]any) {
-	payload, _ := json.Marshal(detail)
-	_ = s.store.q.InsertAudit(ctx, walletdb.InsertAuditParams{
-		ID: ulid.Make().String(), Actor: actor.CreatedBy(), Action: action,
-		Subject: subject, Detail: payload,
-	})
+// auditRecord is a command's audit row, written in the command's own
+// transaction: a command whose audit row cannot be written has not happened.
+type auditRecord struct {
+	Action  string
+	Subject string // the account, when the command knows it up front
+	Detail  map[string]any
+}
+
+func writeAudits(ctx context.Context, q *walletdb.Queries, actor Actor, audits []auditRecord) error {
+	for _, a := range audits {
+		payload, err := json.Marshal(a.Detail)
+		if err != nil {
+			return err
+		}
+		if err := q.InsertAudit(ctx, walletdb.InsertAuditParams{
+			ID: ulid.Make().String(), Actor: actor.CreatedBy(), Action: a.Action,
+			Subject: a.Subject, Detail: payload,
+		}); err != nil {
+			return fmt.Errorf("wallet: write audit: %w", err)
+		}
+	}
+	return nil
 }

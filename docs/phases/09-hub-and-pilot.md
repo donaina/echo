@@ -93,7 +93,9 @@ addition is an ADR and a review of who is allowed to call it.
 | `statement.request` | Generates a statement for an account over a date range | Customers and regulators ask for statements |
 
 - [ ] Each command is a named operation with its own audit record, actor, reason and
-      `correlation_id`.
+      `correlation_id`. The audit record is written in the command's own transaction:
+      a command whose audit record cannot be written has not happened. The same holds
+      for the webhook service's operator actions, replay and disable.
 - [ ] Commands are **idempotent** by `command_id`, required.
 - [ ] Commands are authorised by a service identity with a scope per command, issued
       by the operator's identity system, not by the platform's user tokens.

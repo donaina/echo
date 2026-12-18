@@ -186,23 +186,56 @@ func (s *Store) SetStatus(ctx context.Context, id, status string) error {
 	return s.q.SetSubscriptionStatus(ctx, webhookdb.SetSubscriptionStatusParams{ID: id, Status: status})
 }
 
-// Requeue re-sends a subscription's deliveries in a date range.
-func (s *Store) Requeue(ctx context.Context, subscriptionID string, from, to time.Time) (int64, error) {
-	n, err := s.q.RequeueDeliveries(ctx, webhookdb.RequeueDeliveriesParams{
-		SubscriptionID: subscriptionID,
-		FromTime:       pgtypeTimestamptz(from),
-		ToTime:         pgtypeTimestamptz(to),
-	})
-	if err != nil {
-		return 0, fmt.Errorf("webhook: requeue: %w", err)
-	}
-	return n, nil
+// Audit is an operator action's audit row.
+type Audit struct {
+	ID, Actor, Action, Subject string
+	Detail                     []byte
 }
 
-// Audit records an operator action.
-func (s *Store) Audit(ctx context.Context, id, actor, action, subject string, detail []byte) error {
-	return s.q.InsertAudit(ctx, webhookdb.InsertAuditParams{
-		ID: id, Actor: actor, Action: action, Subject: subject, Detail: detail,
+// SetStatusAudited changes a subscription's status and writes its audit row
+// in one transaction: neither happens without the other.
+func (s *Store) SetStatusAudited(ctx context.Context, id, status string, audit Audit) error {
+	return s.audited(ctx, func(q *webhookdb.Queries) (Audit, error) {
+		return audit, q.SetSubscriptionStatus(ctx, webhookdb.SetSubscriptionStatusParams{ID: id, Status: status})
+	})
+}
+
+// RequeueAudited re-sends a subscription's deliveries in a date range and
+// writes its audit row in one transaction. detail renders the row's detail
+// from the number requeued.
+func (s *Store) RequeueAudited(ctx context.Context, subscriptionID string, from, to time.Time, audit Audit, detail func(n int64) []byte) (int64, error) {
+	var n int64
+	err := s.audited(ctx, func(q *webhookdb.Queries) (Audit, error) {
+		var err error
+		n, err = q.RequeueDeliveries(ctx, webhookdb.RequeueDeliveriesParams{
+			SubscriptionID: subscriptionID,
+			FromTime:       pgtypeTimestamptz(from),
+			ToTime:         pgtypeTimestamptz(to),
+		})
+		if err != nil {
+			return Audit{}, fmt.Errorf("webhook: requeue: %w", err)
+		}
+		audit.Detail = detail(n)
+		return audit, nil
+	})
+	return n, err
+}
+
+// audited runs an action and writes the audit row it returns, in one
+// transaction.
+func (s *Store) audited(ctx context.Context, action func(q *webhookdb.Queries) (Audit, error)) error {
+	return pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
+		q := s.q.WithTx(db)
+		a, err := action(q)
+		if err != nil {
+			return err
+		}
+		if err := q.InsertAudit(ctx, webhookdb.InsertAuditParams{
+			ID: a.ID, Actor: a.Actor, Action: a.Action, Subject: a.Subject, Detail: a.Detail,
+		}); err != nil {
+			return fmt.Errorf("webhook: write audit: %w", err)
+		}
+		return nil
 	})
 }
 
