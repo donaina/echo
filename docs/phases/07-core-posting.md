@@ -56,6 +56,13 @@ reconciliation makes it trustworthy.
   the account stops moving at once; the next reconciliation run opens the break
   against the reference. The freeze is the immediate safety, the break is the
   case file.
+- **Every run opens a break for a posting the core refused or never answered.** A
+  `rejected` or `resolved-rejected` posting is a `posting-rejected` break, critical,
+  in every run whatever its amount, so the intraday run raises it within the hour.
+  A posting still `unknown` on a past business date is an `unknown-stale` break;
+  one unknown today is still being asked about. `pending` and `blocked` postings
+  have not reached the core and open nothing. A run that cannot record a break
+  fails rather than reporting itself clean.
 - **Reconciliation reads postings, not entries.** Postings are what the platform
   asked the core to book, which is exactly what the statement answers. Reading
   them over the wallet's internal API keeps Article IX intact: recon owns no
@@ -192,6 +199,7 @@ audited.
 | `amount-mismatch` | Both have it, different amount | Never auto-resolve; investigate |
 | `duplicate-in-core` | Core booked twice | Reverse one in the core, with evidence |
 | `unknown-stale` | A posting stuck in `Unknown` | Resolve by enquiry; close or reverse |
+| `posting-rejected` | The core refused a posting the ledger booked | Unfreeze only after the core books it or the operation is reversed |
 
 - [ ] Nobody resolves a break by editing a ledger. Resolution is a new, attributed
       operation, or a proven match.
