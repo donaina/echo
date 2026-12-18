@@ -20,6 +20,11 @@ const (
 	MissingInPayments = "missing-in-payments"
 	AmountMismatch    = "amount-mismatch"
 	DuplicateInCore   = "duplicate-in-core"
+	// PostingRejected is money the ledger has and the core refused.
+	PostingRejected = "posting-rejected"
+	// UnknownStale is a posting the core has not answered by the end of its
+	// business date.
+	UnknownStale = "unknown-stale"
 )
 
 // ErrNotFound is a break or run nobody has.
@@ -78,13 +83,40 @@ func (s *Service) Run(ctx context.Context, opts RunOptions) (Run, error) {
 		return Run{}, err
 	}
 
+	// A break the run could not record is a disagreement nobody will see, so
+	// the first such failure fails the run.
+	var breakErr error
+	open := func(kind, severity string, p Payment, note string) {
+		if err := s.openBreak(ctx, run.ID, kind, severity, p, note); err != nil && breakErr == nil {
+			breakErr = err
+		}
+	}
+	stale := opts.BusinessDate.Before(time.Now().UTC().Truncate(24 * time.Hour))
+
 	// Match on the reference number first: it is the key the core stores and
 	// the platform generated once.
 	byRef := make(map[string]Payment, len(payments))
 	var duplicates []Payment
+	var rejected, unanswered int
 	for _, p := range payments {
-		if p.Status != "posted" && p.Status != "resolved-posted" {
-			continue // not yet acknowledged by the core; not a disagreement
+		switch p.Status {
+		case "posted", "resolved-posted":
+		case "rejected", "resolved-rejected":
+			// Critical whatever its amount: the ledger has money the core
+			// refused. The account was frozen when the core said so.
+			rejected++
+			open(PostingRejected, "critical", p, "the core refused this posting")
+			continue
+		case "unknown":
+			// Still being asked about today; by a past business date the
+			// enquiries have had their chance.
+			if stale {
+				unanswered++
+				open(UnknownStale, "high", p, "the core has not answered this posting")
+			}
+			continue
+		default:
+			continue // pending or blocked: not yet sent to the core
 		}
 		if opts.MinAmount > 0 && p.AmountMinor < opts.MinAmount {
 			continue
@@ -101,23 +133,23 @@ func (s *Service) Run(ctx context.Context, opts RunOptions) (Run, error) {
 	}
 
 	var matched, missingInCore, missingInPayments, mismatched, duplicateCount int
-	unexplained := 0
+	unexplained := rejected + unanswered
 	for ref, p := range byRef {
 		entries, ok := coreByRef[ref]
 		switch {
 		case !ok:
 			missingInCore++
 			unexplained++
-			_ = s.openBreak(ctx, run.ID, MissingInCore, "high", p, "payments has it; the core does not")
+			open(MissingInCore, "high", p, "payments has it; the core does not")
 		case len(entries) > 1:
 			duplicateCount++
 			unexplained++
-			_ = s.openBreak(ctx, run.ID, DuplicateInCore, "critical", p,
+			open(DuplicateInCore, "critical", p,
 				fmt.Sprintf("the core booked %d times", len(entries)))
 		case entries[0].AmountMinor != p.AmountMinor:
 			mismatched++
 			unexplained++
-			_ = s.openBreak(ctx, run.ID, AmountMismatch, "critical", p,
+			open(AmountMismatch, "critical", p,
 				fmt.Sprintf("payments %d, core %d", p.AmountMinor, entries[0].AmountMinor))
 		default:
 			matched++
@@ -126,21 +158,25 @@ func (s *Service) Run(ctx context.Context, opts RunOptions) (Run, error) {
 	}
 	for _, dup := range duplicates {
 		unexplained++
-		_ = s.openBreak(ctx, run.ID, DuplicateInCore, "critical", dup, "the platform posted the reference twice")
+		open(DuplicateInCore, "critical", dup, "the platform posted the reference twice")
 	}
 	for ref, entries := range coreByRef {
 		for _, e := range entries {
 			missingInPayments++
 			unexplained++
-			_ = s.openBreak(ctx, run.ID, MissingInPayments, "high",
+			open(MissingInPayments, "high",
 				Payment{ReferenceNumber: ref, AmountMinor: e.AmountMinor, Currency: e.Currency},
 				"the core has it; the platform does not")
 		}
 	}
+	if breakErr != nil {
+		_ = s.store.FailRun(ctx, run.ID, breakErr.Error())
+		return Run{}, breakErr
+	}
 
 	summary, _ := json.Marshal(map[string]any{
 		"payments": payments, "core": core, "mismatched": mismatched,
-		"duplicates": duplicateCount,
+		"duplicates": duplicateCount, "rejected": rejected, "unknown_stale": unanswered,
 	})
 	if err := s.store.FinishRun(ctx, run, Result{
 		Matched: matched, UnmatchedPayments: missingInCore,
@@ -200,14 +236,17 @@ func (s *Service) RunRail(ctx context.Context, opts RunOptions) (Run, error) {
 		matched = 1
 	} else {
 		unexplained = 1
-		_ = s.store.OpenBreak(ctx, Break{
+		if err := s.store.OpenBreak(ctx, Break{
 			ID: newID(), RunID: run.ID, Kind: RailSettlementMismatch, Severity: "critical",
 			ReferenceNumber: "cycle-" + opts.BusinessDate.Format("2006-01-02"),
 			AmountMinor:     cycle.NetPositionMinor + ledgerNet,
 			Currency:        opts.Currency,
 			Note: fmt.Sprintf("the switch recorded %d; the ledger moved %d",
 				cycle.NetPositionMinor, ledgerNet),
-		})
+		}); err != nil {
+			_ = s.store.FailRun(ctx, run.ID, err.Error())
+			return Run{}, err
+		}
 	}
 
 	summary, _ := json.Marshal(map[string]any{
