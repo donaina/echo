@@ -173,7 +173,8 @@ within seconds, and it may retry if it does not get one.
 - [ ] `settlement_cycles`: `id`, `rail`, `currency`, `business_date`, `opened_at`,
       `cutoff_at`, `closed_at`, `net_position_minor`, `status`.
 - [ ] At cut-off, a job computes the net position from applied instructions and
-      records it. The rail reports its own net; the reconciliation compares.
+      records it. An inbound credit held in suspense counts as applied: the switch
+      delivered it. The rail reports its own net; the reconciliation compares.
 - [ ] A settlement difference is a break, and its severity is critical — it means the
       platform and the switch disagree about money that has already moved.
 

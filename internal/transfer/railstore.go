@@ -179,8 +179,10 @@ func (s *Store) InstructionsForDay(ctx context.Context, day time.Time, currency 
 	return out, nil
 }
 
-// SettleCycle closes the day's position from the applied instructions: what
-// the switch says it will settle, computed from what it said it did.
+// SettleCycle closes the day's position from the instructions that moved
+// money: what the switch says it will settle, computed from what it said it
+// did. An inbound credit held in suspense moved money too: the switch
+// delivered it, and only the account it landed in differs.
 func (s *Store) SettleCycle(ctx context.Context, day time.Time, currency string) (SettlementCycle, error) {
 	instructions, err := s.InstructionsForDay(ctx, day, currency)
 	if err != nil {
@@ -188,7 +190,7 @@ func (s *Store) SettleCycle(ctx context.Context, day time.Time, currency string)
 	}
 	var inbound, outbound int64
 	for _, ins := range instructions {
-		if ins.Status != "applied" {
+		if !settles(ins) {
 			continue
 		}
 		if ins.Direction == "inbound" {
@@ -267,6 +269,11 @@ func (s *Store) RecordInboundApplied(ctx context.Context, ins RailInstruction, r
 		})
 		return err
 	})
+}
+
+// settles reports whether an instruction is in the switch's settlement total.
+func settles(ins RailInstruction) bool {
+	return ins.Status == "applied" || ins.Direction == "inbound" && ins.Status == "suspense"
 }
 
 func nullableStr(s string) *string {
