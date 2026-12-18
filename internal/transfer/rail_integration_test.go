@@ -118,6 +118,32 @@ func TestInboundToAFrozenAccountGoesToSuspense(t *testing.T) {
 	}
 }
 
+// TestSuspenseCreditIsSettled: money the switch delivered is in its
+// settlement total whether it reached the customer or suspense, so the cycle
+// matches the switch's own figure.
+func TestSuspenseCreditIsSettled(t *testing.T) {
+	f := newFixture(t)
+	openSession(t, f, "nip-s1")
+	f.wallet.freeze("frozen-wallet")
+	srv := railServer(t, f)
+
+	if status, out := inbound(t, srv, "nip-s1", "in-1", "alice", 3_000); status != 200 || out["status"] != "applied" {
+		t.Fatalf("inbound to alice = %d %v", status, out)
+	}
+	if status, out := inbound(t, srv, "nip-s1", "in-2", "frozen-wallet", 1_000); status != 200 || out["status"] != "suspense" {
+		t.Fatalf("inbound to a frozen wallet = %d %v", status, out)
+	}
+
+	day, _ := time.Parse("2006-01-02", time.Now().UTC().Format("2006-01-02"))
+	cycle, err := f.store.SettleCycle(context.Background(), day, "NGN")
+	if err != nil {
+		t.Fatalf("SettleCycle: %v", err)
+	}
+	if cycle.InboundMinor != 4_000 || cycle.NetPositionMinor != 4_000 {
+		t.Fatalf("inbound = %d, net = %d; want 4000 and 4000", cycle.InboundMinor, cycle.NetPositionMinor)
+	}
+}
+
 // TestOutboundUnknownResolvesByStatusQuery is Article VII at the rail: a hang
 // parks the saga, and only the switch's own answer moves it.
 func TestOutboundUnknownResolvesByEnquiry(t *testing.T) {
