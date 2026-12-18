@@ -9,7 +9,9 @@ import "strings"
 var codes = map[string]Status{
 	// NIP success family
 	"00": Applied, // approved or completed successfully
-	"09": Applied, // completed (some switches answer this for credit)
+	// Not final. To confirm against the NIP specification: read as "request
+	// in progress". Completing on it could pay out a transfer that then fails.
+	"09": Unknown,
 	// NIP refusal family
 	"07": Rejected, // do not honour
 	"12": Rejected, // invalid transaction
@@ -17,7 +19,9 @@ var codes = map[string]Status{
 	"14": Rejected, // invalid account number
 	"51": Rejected, // insufficient funds at the destination
 	"52": Rejected, // no such account
-	"68": Rejected, // late response
+	// To confirm against the NIP specification: read as "response received too
+	// late". The switch may have applied it, so refunding on it could pay twice.
+	"68": Unknown,
 	"91": Rejected, // issuer inoperative
 	"94": Rejected, // duplicate transaction (a probable duplicate: see below)
 	// The switch did not answer in time.

@@ -245,3 +245,18 @@ func TestUnmappedRefusalIsNotRefunded(t *testing.T) {
 		t.Fatalf("alice = %d, want 8000: the switch paid out 2000", got)
 	}
 }
+
+// TestLateResponseIsNotRefunded: code 68 is a late response, and the switch
+// may have applied the transfer before it answered. The saga asks.
+func TestLateResponseIsNotRefunded(t *testing.T) {
+	r := newRailRig(t)
+	s := r.create(t, "alice", 2_000)
+	r.sim.answer = &rail.Result{Status: rail.Rejected, Code: "68", Detail: "late response"}
+
+	if got := r.drive(t, s.ID); got.State != transfer.StateCompleted {
+		t.Fatalf("state = %s, want completed after the status query", got.State)
+	}
+	if got := r.wallet.balanceOf("alice"); got != 8_000 {
+		t.Fatalf("alice = %d, want 8000: the switch paid out 2000", got)
+	}
+}

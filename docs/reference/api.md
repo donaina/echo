@@ -436,6 +436,16 @@ success as a failure costs money, and misreading a failure as unknown costs a qu
 The code decides, not the adapter: the saga maps every answer through the table, and a
 status the code does not back, or a refusal with no code, is `unknown`.
 
+| Code | Meaning | Maps to |
+|---|---|---|
+| `00` | Approved or completed | `applied` |
+| `07`, `12`, `13`, `14`, `51`, `52`, `91` | A refusal: do not honour, invalid transaction, amount or account, insufficient funds, no such account, issuer inoperative | `rejected` |
+| `94` | Duplicate transaction | `rejected`, then probable duplicate: `unknown` |
+| `09` | Read as request in progress; **to confirm against the NIP specification** | `unknown` |
+| `68` | Read as response received too late; **to confirm against the NIP specification** | `unknown` |
+| `96`, `99` | System malfunction, timeout | `unknown` |
+| anything else | | `unknown` |
+
 ## Rate limits
 
 Applied at the gateway, per principal and per route class.

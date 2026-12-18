@@ -26,6 +26,9 @@ func TestMapStatusTrustsTheCodeTable(t *testing.T) {
 		{"applied with an unmapped code", rail.Result{Status: rail.Applied, Code: "ZZ"}, Unknown},
 		{"applied but coded a refusal", rail.Result{Status: rail.Applied, Code: "51"}, Unknown},
 		{"timed out", rail.Result{Status: rail.Unknown, Code: "99"}, Unknown},
+		{"applied but coded in progress", rail.Result{Status: rail.Applied, Code: "09"}, Unknown},
+		{"refused as a late response", rail.Result{Status: rail.Rejected, Code: "68"}, Unknown},
+		{"unknown and coded in progress", rail.Result{Status: rail.Unknown, Code: "09"}, Unknown},
 		{"unknown but coded success", rail.Result{Status: rail.Unknown, Code: "00"}, Unknown},
 	}
 	for _, c := range cases {
