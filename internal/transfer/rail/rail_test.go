@@ -8,7 +8,8 @@ import (
 func TestCodeMappingNeverGuessesSuccess(t *testing.T) {
 	cases := map[string]Status{
 		"00": Applied,
-		"09": Applied,
+		"09": Unknown, // in progress: not yet final
+		"68": Unknown, // late response: it may have applied
 		"51": Rejected,
 		"52": Rejected,
 		"94": Rejected, // duplicate: rejected here, probable-duplicate upstream
