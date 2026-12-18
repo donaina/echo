@@ -69,7 +69,10 @@ so this stage is mostly integration rather than invention.
   sends again.
 - **Inbound is deduped on the rail's identity** `(session, direction, instruction)`
   in `rail_instructions`, and the wallet credit is idempotent on the instruction
-  id. A duplicate delivery answers the same success and credits nothing. A
+  id. A duplicate delivery answers the same success and credits nothing. The
+  wallet's `rail_credits` table, written with the credit, keeps that true after the
+  idempotency key expires: one credit per instruction id, ever, and the same id for
+  a different amount or currency is a `409 conflict`. A
   destination that cannot be credited lands in suspense, not the void.
 - **Inbound never answers success for a credit it did not write.** A wallet failure
   is a retryable `503`; the retry finds the instruction row, credits once, and
