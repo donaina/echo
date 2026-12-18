@@ -433,6 +433,8 @@ a rail reconciliation run is `POST /v1/recon/runs` with `kind: "rail-daily"`.
 
 An unmapped response code is `unknown`. This is a deliberate asymmetry: misreading a
 success as a failure costs money, and misreading a failure as unknown costs a query.
+The code decides, not the adapter: the saga maps every answer through the table, and a
+status the code does not back, or a refusal with no code, is `unknown`.
 
 ## Rate limits
 

@@ -17,7 +17,8 @@ import (
 type probeRail struct {
 	*rail.Simulator
 	enquiryDown  bool
-	dieOnSend    bool // the worker dies between deciding to send and sending
+	dieOnSend    bool         // the worker dies between deciding to send and sending
+	answer       *rail.Result // what the switch says to a send, instead of the simulator
 	transfers    int
 	enquiries    int
 	sentSession  string
@@ -38,7 +39,11 @@ func (r *probeRail) Transfer(ctx context.Context, req rail.Request) (rail.Result
 	}
 	r.transfers++
 	r.sentSession = req.SessionID
-	return r.Simulator.Transfer(ctx, req)
+	res, err := r.Simulator.Transfer(ctx, req)
+	if r.answer != nil {
+		return *r.answer, err
+	}
+	return res, err
 }
 
 func (r *probeRail) StatusQuery(ctx context.Context, session, instruction string) (rail.Result, error) {
@@ -223,5 +228,20 @@ func TestEnquiryNamesTheSessionItWasSentIn(t *testing.T) {
 	}
 	if cycle.OutboundMinor != 2_000 {
 		t.Errorf("settled outbound = %d, want 2000", cycle.OutboundMinor)
+	}
+}
+
+// TestUnmappedRefusalIsNotRefunded: the switch paid out but answered with a
+// code the table does not know. The saga asks rather than refunding.
+func TestUnmappedRefusalIsNotRefunded(t *testing.T) {
+	r := newRailRig(t)
+	s := r.create(t, "alice", 2_000)
+	r.sim.answer = &rail.Result{Status: rail.Rejected, Code: "ZZ", Detail: "new code"}
+
+	if got := r.drive(t, s.ID); got.State != transfer.StateCompleted {
+		t.Fatalf("state = %s, want completed after the status query", got.State)
+	}
+	if got := r.wallet.balanceOf("alice"); got != 8_000 {
+		t.Fatalf("alice = %d, want 8000: the switch paid out 2000", got)
 	}
 }

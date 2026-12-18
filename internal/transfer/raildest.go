@@ -168,9 +168,18 @@ func (d *RailDestination) settle(ctx context.Context, ins RailInstruction, resul
 	}
 }
 
-// mapStatus applies the code table. An unmapped code is Unknown; a duplicate
-// rejection is a probable duplicate and goes to enquiry.
+// mapStatus applies the code table. The switch's code decides, not the
+// adapter's reading of it: a status the code does not back is Unknown, and so
+// is an unmapped code, a refusal with no code, and a duplicate. Unknown goes
+// to the status query; only a refusal the table confirms is refunded.
 func mapStatus(result rail.Result) CreditStatus {
+	if result.Code != "" {
+		if rail.Code(result.Code) != result.Status {
+			return Unknown
+		}
+	} else if result.Status == rail.Rejected {
+		return Unknown
+	}
 	switch result.Status {
 	case rail.Applied:
 		return Applied
