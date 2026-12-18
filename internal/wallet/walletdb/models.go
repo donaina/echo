@@ -107,6 +107,14 @@ type Posting struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type RailCredit struct {
+	InstructionID string
+	TransactionID string
+	AmountMinor   int64
+	Currency      string
+	CreatedAt     pgtype.Timestamptz
+}
+
 type Statement struct {
 	ID        string
 	AccountID string

@@ -30,13 +30,67 @@ func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount l
 }
 
 // CreditFromRail credits a wallet from the rail's settlement position: money
-// that arrived through the switch.
-func (s *Store) CreditFromRail(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
-	return s.fundFrom(ctx, actor, NeedRailCredit, ledger.AccountRail, walletID, amount, currency, sourceRef, reference, correlationID)
+// that arrived through the switch. An instruction is credited once, ever: a
+// second delivery gets the original transaction back and moves nothing, and
+// the same instruction id for a different amount or currency is a conflict.
+func (s *Store) CreditFromRail(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, instruction, reference, correlationID string) (ledger.Transaction, error) {
+	if instruction == "" {
+		return ledger.Transaction{}, apperr.New(apperr.ValidationFailed, "a rail credit needs its instruction id")
+	}
+	if tx, found, err := s.bookedRailCredit(ctx, instruction, amount, currency); found || err != nil {
+		return tx, err
+	}
+	tx, err := s.fundFrom(ctx, actor, NeedRailCredit, ledger.AccountRail, walletID, amount, currency, instruction, reference, correlationID,
+		func(ctx context.Context, q *walletdb.Queries, tx ledger.Transaction) error {
+			n, err := q.RecordRailCredit(ctx, walletdb.RecordRailCreditParams{
+				InstructionID: instruction, TransactionID: tx.ID,
+				AmountMinor: int64(amount), Currency: currency,
+			})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errRailCreditBooked
+			}
+			return nil
+		})
+	if errors.Is(err, errRailCreditBooked) {
+		// A concurrent delivery booked it first; this one rolled back.
+		tx, _, err = s.bookedRailCredit(ctx, instruction, amount, currency)
+	}
+	return tx, err
 }
 
-// fundFrom credits walletID from one of the platform's system accounts.
-func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType ledger.AccountType, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
+var errRailCreditBooked = errors.New("wallet: rail instruction already credited")
+
+// bookedRailCredit returns the credit already booked for an instruction.
+func (s *Store) bookedRailCredit(ctx context.Context, instruction string, amount ledger.AmountMinor, currency string) (ledger.Transaction, bool, error) {
+	booked, err := s.q.GetRailCredit(ctx, instruction)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ledger.Transaction{}, false, nil
+	}
+	if err != nil {
+		return ledger.Transaction{}, false, err
+	}
+	if booked.AmountMinor != int64(amount) || booked.Currency != currency {
+		return ledger.Transaction{}, true, apperr.New(apperr.Conflict,
+			"this rail instruction was already credited for a different payment")
+	}
+	row, err := s.q.GetTransaction(ctx, booked.TransactionID)
+	if err != nil {
+		return ledger.Transaction{}, true, err
+	}
+	entries, err := s.q.GetTransactionEntries(ctx, booked.TransactionID)
+	if err != nil {
+		return ledger.Transaction{}, true, err
+	}
+	return transactionFromRow(row, entries), true, nil
+}
+
+// fundFrom credits walletID from one of the platform's system accounts. Each
+// of within runs in the money transaction, after the entries are written.
+func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType ledger.AccountType, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string,
+	within ...func(context.Context, *walletdb.Queries, ledger.Transaction) error) (ledger.Transaction, error) {
 	w, err := s.Account(ctx, walletID)
 	if err != nil {
 		return ledger.Transaction{}, err
@@ -78,6 +132,11 @@ func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType
 		}
 		if err := enqueuePosting(ctx, q, tx, walletAcc, int64(amount)); err != nil {
 			return err
+		}
+		for _, f := range within {
+			if err := f(ctx, q, tx); err != nil {
+				return err
+			}
 		}
 		out = tx
 		return nil
