@@ -97,15 +97,12 @@ func (s *Service) Replay(ctx context.Context, id, actor string, from, to time.Ti
 	if _, err := s.store.Subscription(ctx, id); err != nil {
 		return 0, err
 	}
-	n, err := s.store.Requeue(ctx, id, from, to)
-	if err != nil {
-		return 0, err
-	}
-	detail, _ := json.Marshal(map[string]any{"from": from, "to": to, "reason": reason, "redelivered": n})
-	if err := s.store.Audit(ctx, ulid.Make().String(), actor, "webhook.replay", id, detail); err != nil {
-		return 0, err
-	}
-	return n, nil
+	return s.store.RequeueAudited(ctx, id, from, to,
+		Audit{ID: ulid.Make().String(), Actor: actor, Action: "webhook.replay", Subject: id},
+		func(n int64) []byte {
+			detail, _ := json.Marshal(map[string]any{"from": from, "to": to, "reason": reason, "redelivered": n})
+			return detail
+		})
 }
 
 // Disable stops deliveries for a subscription.
@@ -116,11 +113,9 @@ func (s *Service) Disable(ctx context.Context, id, actor, reason string) error {
 	if _, err := s.store.Subscription(ctx, id); err != nil {
 		return err
 	}
-	if err := s.store.SetStatus(ctx, id, "disabled"); err != nil {
-		return err
-	}
 	detail, _ := json.Marshal(map[string]string{"reason": reason})
-	return s.store.Audit(ctx, ulid.Make().String(), actor, "webhook.disable", id, detail)
+	return s.store.SetStatusAudited(ctx, id, "disabled",
+		Audit{ID: ulid.Make().String(), Actor: actor, Action: "webhook.disable", Subject: id, Detail: detail})
 }
 
 // NewHandler returns the webhook service's HTTP face.

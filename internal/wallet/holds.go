@@ -196,7 +196,10 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationTyp
 
 // Release returns a reservation without moving money. Releasing a released or
 // expired hold is a no-op; releasing a captured one is a conflict.
-func (s *Store) Release(ctx context.Context, actor Actor, holdID string) (ledger.Hold, error) {
+//
+// Each audit record is written in the same transaction, and only when the hold
+// is released now; its subject, if empty, is the hold's account.
+func (s *Store) Release(ctx context.Context, actor Actor, holdID string, audits ...auditRecord) (ledger.Hold, error) {
 	var out ledger.Hold
 	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
 		q := s.q.WithTx(db)
@@ -238,7 +241,12 @@ func (s *Store) Release(ctx context.Context, actor Actor, holdID string) (ledger
 			return err
 		}
 		out = holdFromRow(settled)
-		return nil
+		for i := range audits {
+			if audits[i].Subject == "" {
+				audits[i].Subject = out.AccountID
+			}
+		}
+		return writeAudits(ctx, q, actor, audits)
 	})
 	if err != nil {
 		return ledger.Hold{}, mapError(err)

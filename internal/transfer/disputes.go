@@ -28,9 +28,28 @@ type Dispute struct {
 
 // RegisterDispute records a case, once per case reference.
 func (s *Store) RegisterDispute(ctx context.Context, actor caller.Identity, caseRef, userID, reason string, transactionIDs []string) (Dispute, error) {
-	row, err := s.q.CreateDispute(ctx, transferdb.CreateDisputeParams{
-		ID: ulid.Make().String(), TenantID: Tenant, CaseRef: caseRef,
-		UserID: userID, TransactionIds: transactionIDs, Reason: reason, OpenedBy: actor.Subject,
+	// The dispute and its audit row commit together: a case whose audit row
+	// cannot be written is not registered, and a retry registers it whole.
+	var row transferdb.Dispute
+	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
+		q := s.q.WithTx(db)
+		var err error
+		row, err = q.CreateDispute(ctx, transferdb.CreateDisputeParams{
+			ID: ulid.Make().String(), TenantID: Tenant, CaseRef: caseRef,
+			UserID: userID, TransactionIds: transactionIDs, Reason: reason, OpenedBy: actor.Subject,
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.InsertAudit(ctx, transferdb.InsertAuditParams{
+			ID: ulid.Make().String(), Actor: actor.Subject, Action: "dispute.register",
+			Subject: row.ID, Detail: mustJSON(map[string]any{
+				"case_ref": caseRef, "reason": reason, "transaction_ids": transactionIDs,
+			}),
+		}); err != nil {
+			return fmt.Errorf("transfer: audit dispute: %w", err)
+		}
+		return nil
 	})
 	if err == pgx.ErrNoRows {
 		existing, getErr := s.q.GetDisputeByCase(ctx, transferdb.GetDisputeByCaseParams{
@@ -43,14 +62,6 @@ func (s *Store) RegisterDispute(ctx context.Context, actor caller.Identity, case
 	}
 	if err != nil {
 		return Dispute{}, fmt.Errorf("transfer: register dispute: %w", err)
-	}
-	if err := s.q.InsertAudit(ctx, transferdb.InsertAuditParams{
-		ID: ulid.Make().String(), Actor: actor.Subject, Action: "dispute.register",
-		Subject: row.ID, Detail: mustJSON(map[string]any{
-			"case_ref": caseRef, "reason": reason, "transaction_ids": transactionIDs,
-		}),
-	}); err != nil {
-		return Dispute{}, fmt.Errorf("transfer: audit dispute: %w", err)
 	}
 	return disputeFromRow(row), nil
 }
