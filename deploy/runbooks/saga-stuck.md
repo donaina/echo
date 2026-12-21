@@ -1,12 +1,20 @@
 # Saga stuck
 
-**What this means.** Transfers are sitting in a non-terminal state —
-`received`, `reserved`, `debited` or `compensating` — and the worker is not
-moving them. Money may be held or debited; nothing is lost.
+**What this means.** `SagaStuck`: a transfer has sat in `received`,
+`reserved`, `debited` or `compensating` for over 15 minutes and the worker is
+not moving it. `SagaUnresolved`: a transfer has been in `resolving` for over an
+hour — debited, and nobody yet knows whether the destination was paid. Money
+may be held or debited; nothing is lost.
 
-**How to confirm.** `echo_transfer_sagas_by_state` shows a flat, non-zero
-series and the dashboard's oldest-saga age climbs. `last_error` on the rows
-says why the last step failed.
+**How to confirm.** `echo_transfer_saga_oldest_seconds{state=...}` is the age
+of the oldest saga in that state; `echo_transfer_sagas_by_state` is how many
+there are. `last_error` on the rows says why the last step failed:
+
+```sql
+SELECT id, state, state_entered_at, attempts, last_error
+FROM transfer_sagas WHERE state NOT IN ('completed', 'failed')
+ORDER BY state_entered_at LIMIT 20;
+```
 
 **What to do.**
 1. Check the transfer service is running and ready.
@@ -17,10 +25,21 @@ says why the last step failed.
    belong in `resolving`, and that is correct — do not force them.
 4. Restarting the worker is safe: claims are leases, and every step is
    idempotent.
+5. A stuck `resolving` is the switch. If `last_error` is the status query
+   failing, the rail is down: wait for it. If the switch keeps answering
+   unknown, ask the operator of the switch about the instruction (the transfer
+   id) in its session (`rail_instructions.session_id`).
+6. `last_error` saying **no outbound instruction recorded** is a transfer
+   parked before instructions were recorded ahead of the send. It may have
+   gone out, and no session was written down: ask the switch about the
+   transfer id in each session from the saga's `created_at` to the time it
+   entered `resolving`. Until an operator command exists to act on the
+   answer (ADR pending), escalate with what the switch said.
 
 **What not to do.** Do not compensate a saga whose remote outcome is unknown.
 Query it; never reverse on a guess (Article VII).
 
-**How to know it is fixed.** The state gauge drains to `completed`/`failed`.
+**How to know it is fixed.** The oldest-saga age for the state falls below
+the threshold, and the state gauge drains to `completed`/`failed`.
 
 **Escalate** to the transfer owner if any saga is older than an hour.

@@ -128,6 +128,13 @@ func (d *RailDestination) Credit(ctx context.Context, req CreditRequest) (Credit
 // trusted source; the platform never guesses.
 func (d *RailDestination) Enquiry(ctx context.Context, reference string) (CreditResult, error) {
 	sent, err := d.store.OutboundInstruction(ctx, reference)
+	if errors.Is(err, ErrNotFound) {
+		// Parked before instructions were recorded ahead of the send: it may
+		// have gone out, in a session nobody wrote down. There is nothing to
+		// ask the switch, and nothing to refund on. It waits for an operator.
+		return CreditResult{}, errors.New("no outbound instruction recorded for this transfer; " +
+			"it may have been sent, so an operator must ask the switch")
+	}
 	if err != nil {
 		return CreditResult{}, err
 	}

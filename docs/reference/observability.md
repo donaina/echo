@@ -60,7 +60,8 @@ Names follow `echo_<subsystem>_<name>_<unit>`.
 | `echo_outbox_oldest_unpublished_seconds` | gauge | `service` | The relay's health |
 | `echo_outbox_published_total` | counter | `service`, `event_type` | Publish rate |
 | `echo_nats_consumer_lag` | gauge | `stream`, `consumer` | The consumer's health |
-| `echo_transfer_sagas_by_state` | gauge | `state` | The saga population |
+| `echo_transfer_sagas_by_state` | gauge | `state` | The saga population; zero once a state empties |
+| `echo_transfer_saga_oldest_seconds` | gauge | `state` | One transfer stuck among many that move; `SagaStuck` and `SagaUnresolved` read it |
 | `echo_transfer_saga_stuck_total` | counter | `state` | A saga in one state too long |
 | `echo_posting_attempts_total` | counter | `core`, `outcome` | Core integration health |
 | `echo_rail_attempts_total` | counter | `rail`, `outcome` | Rail integration health |

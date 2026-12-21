@@ -100,19 +100,20 @@ type SettlementCycle struct {
 }
 
 type TransferSaga struct {
-	ID            string
-	TenantID      string
-	State         string
-	Request       []byte
-	CreatedBy     string
-	CorrelationID string
-	HoldID        *string
-	CaptureTxID   *string
-	Attempts      int32
-	NextAttemptAt pgtype.Timestamptz
-	LastError     *string
-	RemoteRef     *string
-	FailureReason *string
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	ID             string
+	TenantID       string
+	State          string
+	Request        []byte
+	CreatedBy      string
+	CorrelationID  string
+	HoldID         *string
+	CaptureTxID    *string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      *string
+	RemoteRef      *string
+	FailureReason  *string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	StateEnteredAt pgtype.Timestamptz
 }

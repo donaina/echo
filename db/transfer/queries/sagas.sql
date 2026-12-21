@@ -31,7 +31,8 @@ SET state = $3,
     last_error = NULL,
     attempts = 0,
     next_attempt_at = now(),
-    updated_at = now()
+    updated_at = now(),
+    state_entered_at = now()
 WHERE id = $1 AND state = $2
 RETURNING *;
 
@@ -48,4 +49,6 @@ INSERT INTO outbox (id, tenant_id, aggregate_type, aggregate_id, event_type, pay
 VALUES ($1, $2, $3, $4, $5, sqlc.arg(payload)::jsonb, sqlc.arg(headers)::jsonb);
 
 -- name: SagaStates :many
-SELECT state, count(*)::bigint AS total FROM transfer_sagas GROUP BY state;
+SELECT state, count(*)::bigint AS total,
+       EXTRACT(EPOCH FROM now() - min(state_entered_at))::float8 AS oldest_seconds
+FROM transfer_sagas GROUP BY state;

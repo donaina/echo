@@ -200,7 +200,9 @@ because the guess may be wrong in the direction that pays money out twice.
       that escalates to an operator after N attempts rather than looping forever.
 - [ ] An operator command to resolve an exhausted saga by hand is S9's; until then the
       saga stays parked and the metric `transfer_sagas_unresolved` rises, which is
-      correct.
+      correct. As built, the escalation is by age, not attempts:
+      `echo_transfer_saga_oldest_seconds{state="resolving"}` over an hour fires
+      `SagaUnresolved`, and the enquiry keeps going with capped backoff.
 
 ### The outbox, written but not yet published
 

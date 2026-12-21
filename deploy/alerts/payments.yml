@@ -32,14 +32,26 @@ groups:
           description: "The relay is down or NATS is unreachable. Events exist; consumers are behind."
           runbook: deploy/runbooks/outbox-lagging.md
 
+      # The age of the oldest saga in a state, not the population: one stuck
+      # transfer among many that move is still stuck.
       - alert: SagaStuck
-        expr: max_over_time(echo_transfer_sagas_by_state{state=~"received|reserved|debited|compensating"}[15m]) > 0
-          and on() (sum(rate(echo_transfer_sagas_by_state[15m])) == 0)
-        for: 15m
+        expr: max by (state) (echo_transfer_saga_oldest_seconds{state=~"received|reserved|debited|compensating"}) > 900
+        for: 5m
         labels: { severity: high }
         annotations:
-          summary: "Transfers are sitting in a non-terminal state"
-          description: "The saga worker is not draining a state. Check the worker, the wallet, and the destination."
+          summary: "A transfer has been in {{ $labels.state }} for over 15 minutes"
+          description: "The saga worker is not moving it. Check the worker, the wallet, and the destination."
+          runbook: deploy/runbooks/saga-stuck.md
+
+      # Resolving waits on the switch's answer, so it is given longer, but it
+      # is never left alone: the money is debited and nobody knows where it is.
+      - alert: SagaUnresolved
+        expr: max(echo_transfer_saga_oldest_seconds{state="resolving"}) > 3600
+        for: 5m
+        labels: { severity: high }
+        annotations:
+          summary: "A transfer's outcome has been unknown for over an hour"
+          description: "The enquiry keeps answering unknown, or there is nothing to ask. Debited, not refunded; an operator must find out."
           runbook: deploy/runbooks/saga-stuck.md
 
       - alert: WebhookDeadLetters

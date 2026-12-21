@@ -20,9 +20,10 @@ SET state = $3,
     last_error = NULL,
     attempts = 0,
     next_attempt_at = now(),
-    updated_at = now()
+    updated_at = now(),
+    state_entered_at = now()
 WHERE id = $1 AND state = $2
-RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at
+RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at
 `
 
 type AdvanceSagaParams struct {
@@ -60,6 +61,7 @@ func (q *Queries) AdvanceSaga(ctx context.Context, arg AdvanceSagaParams) (Trans
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateEnteredAt,
 	)
 	return i, err
 }
@@ -76,7 +78,7 @@ UPDATE transfer_sagas s
 SET next_attempt_at = now() + $2::interval, updated_at = now()
 FROM due
 WHERE s.id = due.id
-RETURNING s.id, s.tenant_id, s.state, s.request, s.created_by, s.correlation_id, s.hold_id, s.capture_tx_id, s.attempts, s.next_attempt_at, s.last_error, s.remote_ref, s.failure_reason, s.created_at, s.updated_at
+RETURNING s.id, s.tenant_id, s.state, s.request, s.created_by, s.correlation_id, s.hold_id, s.capture_tx_id, s.attempts, s.next_attempt_at, s.last_error, s.remote_ref, s.failure_reason, s.created_at, s.updated_at, s.state_entered_at
 `
 
 type ClaimDueSagasParams struct {
@@ -109,6 +111,7 @@ func (q *Queries) ClaimDueSagas(ctx context.Context, arg ClaimDueSagasParams) ([
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.StateEnteredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -125,7 +128,7 @@ INSERT INTO transfer_sagas (
     id, tenant_id, state, request, created_by, correlation_id, hold_id, attempts, next_attempt_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at
+RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at
 `
 
 type CreateSagaParams struct {
@@ -167,12 +170,13 @@ func (q *Queries) CreateSaga(ctx context.Context, arg CreateSagaParams) (Transfe
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateEnteredAt,
 	)
 	return i, err
 }
 
 const getSaga = `-- name: GetSaga :one
-SELECT id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at FROM transfer_sagas WHERE id = $1
+SELECT id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at FROM transfer_sagas WHERE id = $1
 `
 
 func (q *Queries) GetSaga(ctx context.Context, id string) (TransferSaga, error) {
@@ -194,6 +198,7 @@ func (q *Queries) GetSaga(ctx context.Context, id string) (TransferSaga, error) 
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StateEnteredAt,
 	)
 	return i, err
 }
@@ -256,12 +261,15 @@ func (q *Queries) RetrySaga(ctx context.Context, arg RetrySagaParams) (int64, er
 }
 
 const sagaStates = `-- name: SagaStates :many
-SELECT state, count(*)::bigint AS total FROM transfer_sagas GROUP BY state
+SELECT state, count(*)::bigint AS total,
+       EXTRACT(EPOCH FROM now() - min(state_entered_at))::float8 AS oldest_seconds
+FROM transfer_sagas GROUP BY state
 `
 
 type SagaStatesRow struct {
-	State string
-	Total int64
+	State         string
+	Total         int64
+	OldestSeconds float64
 }
 
 func (q *Queries) SagaStates(ctx context.Context) ([]SagaStatesRow, error) {
@@ -273,7 +281,7 @@ func (q *Queries) SagaStates(ctx context.Context) ([]SagaStatesRow, error) {
 	var items []SagaStatesRow
 	for rows.Next() {
 		var i SagaStatesRow
-		if err := rows.Scan(&i.State, &i.Total); err != nil {
+		if err := rows.Scan(&i.State, &i.Total, &i.OldestSeconds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
