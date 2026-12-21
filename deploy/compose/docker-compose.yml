@@ -268,6 +268,9 @@ services:
       # Believe forwarded client addresses only from the edge on this private
       # network. Without this every client behind the proxy shares one bucket.
       GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.0/8,::1/128}
+      # Set to CF-Connecting-IP only when Cloudflare is the only way in: any
+      # other proxy passes a client's own copy of the header through.
+      GATEWAY_CLIENT_IP_HEADER: ${GATEWAY_CLIENT_IP_HEADER:-}
       GATEWAY_HTTP_ADDR: ":8080"
       GATEWAY_METRICS_ADDR: ":9080"
     depends_on:

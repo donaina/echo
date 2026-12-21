@@ -2,21 +2,21 @@
 {{- $trust := (list (dict "name" "trust" "mountPath" "/etc/echo/trust" "readOnly" true)) -}}
 {{- $trustVol := (list (dict "name" "trust" "secret" (dict "secretName" "payments-trust"))) -}}
 
-{{ include "payments.deployment" (dict "root" . "name" "auth" "port" 8081 "metricsPort" 9081 "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "auth" "port" 8081 "metricsPort" 9081 "signingKey" "auth-jwt.pem" "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" (concat $trust (list (dict "name" "jwt-public" "mountPath" "/etc/echo/jwt" "readOnly" true))) "volumes" (concat $trustVol (list (dict "name" "jwt-public" "secret" (dict "secretName" "payments-jwt-public")))) "env" (dict
   "AUTH_SIGNING_KEY_FILE" "/etc/echo/signing/auth-jwt.pem"
-  "AUTH_PUBLIC_KEYS_DIR" "/etc/echo/trust"
+  "AUTH_PUBLIC_KEYS_DIR" "/etc/echo/jwt"
   "AUTH_TRUST_DIR" "/etc/echo/trust"
   "AUTH_REDIS_URL" $v.redis.url
 )) }}
 
-{{ include "payments.deployment" (dict "root" . "name" "wallet" "port" 8082 "metricsPort" 9082 "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "wallet" "port" 8082 "internalPort" 8182 "metricsPort" 9082 "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
   "WALLET_TRUST_DIR" "/etc/echo/trust"
   "WALLET_INTERNAL_ADDR" ":8182"
   "WALLET_STATEMENTS_DIR" "/data/statements"
   "CORE_MODE" $v.core.mode
 )) }}
 
-{{ include "payments.deployment" (dict "root" . "name" "transfer" "port" 8083 "metricsPort" 9083 "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "transfer" "port" 8083 "internalPort" 8183 "metricsPort" 9083 "signingKey" "transfer.pem" "envFromSecrets" (list "payments-db" "payments-config") "volumeMounts" $trust "volumes" $trustVol "env" (dict
   "TRANSFER_SIGNING_KEY_FILE" "/etc/echo/signing/transfer.pem"
   "TRANSFER_TRUST_DIR" "/etc/echo/trust"
   "TRANSFER_INTERNAL_ADDR" ":8183"
@@ -28,7 +28,7 @@
   "RAIL_BANK_CODE" $v.rail.bankCode
 )) }}
 
-{{ include "payments.deployment" (dict "root" . "name" "notification" "port" 8084 "metricsPort" 9084 "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "notification" "port" 8084 "metricsPort" 9084 "signingKey" "notification.pem" "envFromSecrets" (list "payments-db") "volumeMounts" (concat $trust (list (dict "name" "data" "mountPath" "/data"))) "volumes" (concat $trustVol (list (dict "name" "data" "emptyDir" (dict)))) "env" (dict
   "NOTIFICATION_SIGNING_KEY_FILE" "/etc/echo/signing/notification.pem"
   "NOTIFICATION_TRUST_DIR" "/etc/echo/trust"
   "NOTIFICATION_PROVIDER" $v.notification.provider
@@ -42,7 +42,7 @@
   "NATS_URL" $v.nats.url
 )) }}
 
-{{ include "payments.deployment" (dict "root" . "name" "recon" "port" 8086 "metricsPort" 9086 "envFromSecrets" (list "payments-db") "volumeMounts" $trust "volumes" $trustVol "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "recon" "port" 8086 "metricsPort" 9086 "signingKey" "recon.pem" "envFromSecrets" (list "payments-db") "volumeMounts" $trust "volumes" $trustVol "env" (dict
   "RECON_SIGNING_KEY_FILE" "/etc/echo/signing/recon.pem"
   "RECON_TRUST_DIR" "/etc/echo/trust"
   "WALLET_URL" $v.internal.walletURL
@@ -56,7 +56,7 @@
   "NATS_URL" $v.nats.url
 )) }}
 
-{{ include "payments.deployment" (dict "root" . "name" "gateway" "port" 8080 "metricsPort" 9080 "envFromSecrets" (list "payments-config") "env" (dict
+{{ include "payments.deployment" (dict "root" . "name" "gateway" "port" 8080 "metricsPort" 9080 "signingKey" "gateway.pem" "envFromSecrets" (list "payments-config") "env" (dict
   "GATEWAY_AUTH_URL" $v.internal.authURL
   "GATEWAY_WALLET_URL" $v.internal.walletURL
   "GATEWAY_TRANSFER_URL" $v.internal.transferURL
@@ -68,4 +68,5 @@
   "GATEWAY_REDIS_URL" $v.redis.url
   "GATEWAY_SIGNING_KEY_FILE" "/etc/echo/signing/gateway.pem"
   "GATEWAY_TRUSTED_PROXIES" $v.gateway.trustedProxies
+  "GATEWAY_CLIENT_IP_HEADER" $v.gateway.clientIPHeader
 )) }}

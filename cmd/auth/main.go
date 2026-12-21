@@ -105,6 +105,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if err := keyset.RejectCallerKeys(trusted); err != nil {
+			return fmt.Errorf("AUTH_PUBLIC_KEYS_DIR: %w", err)
+		}
 		verifier = caller.NewVerifier(trusted)
 	}
 

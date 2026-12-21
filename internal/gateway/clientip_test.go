@@ -71,7 +71,7 @@ func TestClientIPBelievesHeadersOnlyFromATrustedProxy(t *testing.T) {
 			if tc.name != "an empty trusted list believes nothing" {
 				proxies = trusted
 			}
-			g := &Gateway{cfg: Config{TrustedProxies: proxies}}
+			g := &Gateway{cfg: Config{TrustedProxies: proxies, ClientIPHeader: "CF-Connecting-IP"}}
 			r, err := http.NewRequest(http.MethodGet, "http://gateway.test/healthz", nil)
 			if err != nil {
 				t.Fatalf("request: %v", err)
@@ -82,6 +82,43 @@ func TestClientIPBelievesHeadersOnlyFromATrustedProxy(t *testing.T) {
 			}
 			if tc.forwarded != "" {
 				r.Header.Set("X-Forwarded-For", tc.forwarded)
+			}
+			if got := g.clientIP(r); got != tc.want {
+				t.Fatalf("clientIP = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestClientIPBelievesAnEdgeHeaderOnlyWhenConfigured: a proxy that is not
+// Cloudflare passes a client's CF-Connecting-IP through untouched, so
+// believing it unasked lets a client pick a fresh rate-limit bucket at will.
+func TestClientIPBelievesAnEdgeHeaderOnlyWhenConfigured(t *testing.T) {
+	trusted, err := ParseTrustedProxies("172.16.0.0/12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, header, cf, want string
+		forwarded              []string
+	}{
+		{"unconfigured, the header is a claim", "", "192.0.2.66", "198.51.100.9", []string{"198.51.100.9"}},
+		{"configured, the edge's header wins", "CF-Connecting-IP", "192.0.2.66", "192.0.2.66", []string{"198.51.100.9"}},
+		{"configured but absent, x-forwarded-for decides", "CF-Connecting-IP", "", "198.51.100.9", []string{"198.51.100.9"}},
+		{"a proxy that adds its own line is still read last", "", "", "198.51.100.9", []string{"192.0.2.66", "198.51.100.9"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &Gateway{cfg: Config{TrustedProxies: trusted, ClientIPHeader: tc.header}}
+			r, err := http.NewRequest(http.MethodGet, "http://gateway.test/healthz", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.RemoteAddr = "172.31.0.1:40000"
+			if tc.cf != "" {
+				r.Header.Set("CF-Connecting-IP", tc.cf)
+			}
+			for _, line := range tc.forwarded {
+				r.Header.Add("X-Forwarded-For", line)
 			}
 			if got := g.clientIP(r); got != tc.want {
 				t.Fatalf("clientIP = %q, want %q", got, tc.want)

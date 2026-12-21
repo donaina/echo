@@ -108,7 +108,9 @@ CREATE INDEX refresh_tokens_family_idx ON refresh_tokens (family_id);
       family and force re-login. This is the standard protection against a stolen
       token being replayed.
 - [ ] `POST /auth/logout` — revokes the presented refresh token and its family.
-- [ ] `GET /auth/.well-known/jwks.json` — the signing keys, public halves only.
+- [ ] `GET /auth/.well-known/jwks.json` — the signing keys, public halves only. The
+      active key is always among them, and a service's caller key never is: auth
+      refuses to start on one.
 - [ ] `POST /auth/introspect` — internal-only; used by services that need the current
       session state for a revoked access token (short-TTL denylist).
 

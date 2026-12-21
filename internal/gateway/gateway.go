@@ -55,6 +55,11 @@ type Config struct {
 	// believed. Empty means the direct peer is the client: a header from an
 	// arbitrary hop is a claim, and a rate limit keyed on a claim is no limit.
 	TrustedProxies []netip.Prefix
+
+	// ClientIPHeader names the one header the edge overwrites with the
+	// client's address, such as CF-Connecting-IP behind Cloudflare. Empty
+	// means none: any other proxy passes a client's copy through untouched.
+	ClientIPHeader string
 }
 
 // Gateway routes public requests to the services behind them.
@@ -337,9 +342,10 @@ func bearerToken(r *http.Request) string {
 
 // clientIP is the principal the rate limits are keyed on. The direct peer is
 // the answer unless that peer is a configured proxy; only then are the
-// forwarded headers believed. CF-Connecting-IP wins because Cloudflare
-// overwrites it; X-Forwarded-For is read from the right, skipping hops this
-// process trusts, so a client cannot prepend an address of its choosing.
+// forwarded headers believed. The configured edge header wins, because that
+// edge overwrites it; X-Forwarded-For is read from the right, every line of
+// it, skipping hops this process trusts, so a client cannot prepend an address
+// of its choosing.
 func (g *Gateway) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -352,10 +358,12 @@ func (g *Gateway) clientIP(r *http.Request) string {
 	if !g.trusted(peer) {
 		return peer.String()
 	}
-	if claimed, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-		return claimed.String()
+	if name := g.cfg.ClientIPHeader; name != "" {
+		if claimed, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(name))); err == nil {
+			return claimed.String()
+		}
 	}
-	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(forwarded) - 1; i >= 0; i-- {
 		hop, err := netip.ParseAddr(strings.TrimSpace(forwarded[i]))
 		if err != nil || g.trusted(hop) {

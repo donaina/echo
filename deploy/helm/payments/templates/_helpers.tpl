@@ -11,8 +11,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s/%s:%s" .root.Values.image.prefix .name .root.Values.image.tag -}}
 {{- end -}}
 
-{{/* A deployment for one service. Context: dict "name" "port" "metricsPort" "env" "extraVolumes" */}}
+{{/* A deployment for one service. Context: dict "root" "name" "port"
+     "metricsPort" "env", and optionally "internalPort" (a second API listener),
+     "signingKey" (the one file of payments-signing this service may read),
+     "envFromSecrets", "volumes" and "volumeMounts". */}}
 {{- define "payments.deployment" -}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,6 +56,9 @@ spec:
           imagePullPolicy: {{ .root.Values.image.pullPolicy }}
           ports:
             - { name: http, containerPort: {{ .port }} }
+            {{- with .internalPort }}
+            - { name: internal, containerPort: {{ . }} }
+            {{- end }}
             - { name: metrics, containerPort: {{ .metricsPort }} }
           env:
             {{- range $k, $v := .env }}
@@ -79,13 +86,19 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           volumeMounts:
+            {{- if .signingKey }}
             - { name: signing, mountPath: /etc/echo/signing, readOnly: true }
+            {{- end }}
             {{- with .volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
+        {{- with .signingKey }}
         - name: signing
-          secret: { secretName: payments-signing }
+          secret:
+            secretName: payments-signing
+            items: [{ key: {{ . }}, path: {{ . }} }]
+        {{- end }}
         {{- with .volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -104,5 +117,8 @@ spec:
     app.kubernetes.io/component: {{ .name }}
   ports:
     - { name: http, port: {{ .port }}, targetPort: http }
+    {{- with .internalPort }}
+    - { name: internal, port: {{ . }}, targetPort: internal }
+    {{- end }}
     - { name: metrics, port: {{ .metricsPort }}, targetPort: metrics }
 {{- end -}}
