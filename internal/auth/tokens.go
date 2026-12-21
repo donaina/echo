@@ -47,8 +47,9 @@ func LoadKeyset(activePath, publishedDir string) (*Keyset, error) {
 		if err != nil {
 			return nil, err
 		}
-		published = published[:0]
-		seen := map[string]bool{}
+		// The active key stays first: a directory without it would publish a
+		// set that verifies none of the tokens this service signs.
+		seen := map[string]bool{pair.KID(): true}
 		for _, pub := range all {
 			id := keys.KeyID(pub)
 			if !seen[id] {
@@ -107,6 +108,20 @@ func (k *Keyset) Verify(raw string) (Claims, error) {
 		return Claims{}, fmt.Errorf("auth: invalid token: %w", err)
 	}
 	return claims, nil
+}
+
+// RejectCallerKeys refuses a keyset that publishes a service's caller key.
+// The gateway accepts a token signed by any published key, so the service
+// holding that one could mint a token for any user.
+func (k *Keyset) RejectCallerKeys(trusted map[string]ed25519.PublicKey) error {
+	for service, pub := range trusted {
+		for _, token := range k.published {
+			if pub.Equal(token) {
+				return fmt.Errorf("auth: %s's caller key is published as a token key", service)
+			}
+		}
+	}
+	return nil
 }
 
 // PublicKeys is every key the JWKS advertises.

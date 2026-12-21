@@ -130,6 +130,10 @@ images-down:
 ## Kubernetes: lint the chart with Helm in a container, nothing to install.
 helm-lint:
 	@docker run --rm -v $(PWD)/deploy/helm:/charts alpine/helm:3.16.2 lint /charts/payments
+	@# lint accepts two objects run together in one document, which drops the first.
+	@docker run --rm -v $(PWD)/deploy/helm:/charts alpine/helm:3.16.2 template payments /charts/payments \
+		| awk '/^---$$/ {docs++} /^kind:/ {kinds++} \
+			END { if (!kinds || docs != kinds) { printf "chart: %d objects in %d documents\n", kinds, docs; exit 1 } }'
 
 ## Kubernetes: the Secrets the chart expects, built from files in secrets/.
 POSTGRES_HOST ?= postgres
@@ -144,17 +148,20 @@ k8s-secrets:
 	@kubectl create secret generic payments-trust \
 		--from-file=secrets/trust \
 		--dry-run=client -o yaml | kubectl apply -f -
+	@set --; for f in secrets/jwt/*.pub.pem; do set -- "$$@" --from-file="$$f"; done; \
+	kubectl create secret generic payments-jwt-public "$$@" \
+		--dry-run=client -o yaml | kubectl apply -f -
 	@kubectl create secret generic payments-config \
 		--from-literal=WEBHOOK_SECRET_KEY="$$(cat secrets/webhook.key)" \
 		--from-literal=RAIL_INBOUND_TOKEN="$${RAIL_INBOUND_TOKEN:-change-me-rail-token}" \
 		--dry-run=client -o yaml | kubectl apply -f -
-	@for s in auth wallet transfer notification webhook recon feed; do \
+	@set --; for s in auth wallet transfer notification webhook recon feed; do \
 		url="postgres://echo_$${s}_app:echo_$${s}@$(POSTGRES_HOST):5432/echo_$${s}?sslmode=disable"; \
 		key="$$(echo $$s | tr '[:lower:]' '[:upper:]')_DATABASE_URL"; \
-		kubectl create secret generic payments-db \
-			--from-literal=$$key=$$url --dry-run=client -o yaml \
-			| kubectl apply -f - || exit 1; \
-	done
+		set -- "$$@" --from-literal="$$key=$$url"; \
+	done; \
+	kubectl create secret generic payments-db "$$@" \
+		--dry-run=client -o yaml | kubectl apply -f -
 
 ## Development keys: an Ed25519 token key for auth, and a caller key for each
 ## service that calls another. Never overwrites an existing key.

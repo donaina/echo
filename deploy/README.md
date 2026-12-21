@@ -73,6 +73,12 @@ covers Caddy on the same box; a different topology sets it to whatever network t
 edge uses. With it empty the gateway does not believe forwarded headers, and every
 client shares one bucket.
 
+Behind Cloudflare, also set `GATEWAY_CLIENT_IP_HEADER=CF-Connecting-IP`. Without it
+the gateway sees only Cloudflare's or the tunnel's address and clients share buckets.
+Set it only when Cloudflare is the only way in (a tunnel, or a firewall that admits
+only Cloudflare): Caddy, nginx and most ingresses pass a client's own copy of that
+header through, and anyone who can reach them directly could choose their own bucket.
+
 Two operational notes:
 
 - **The demo defaults are not production settings.** `CORE_MODE=mock`,
@@ -122,6 +128,8 @@ Cloudflare tunnel:
 
   Validate and reload with `docker exec <caddy> caddy validate|reload --config
   /data/Caddyfile --adapter caddyfile`.
+- Behind the tunnel, start the stack with `GATEWAY_CLIENT_IP_HEADER=CF-Connecting-IP`
+  (see above), or every client shares one rate-limit bucket.
 - A Cloudflare tunnel needs an ingress entry for the hostname
   (`https://localhost:443`, `noTLSVerify: true`, `originServerName` set to the
   hostname, so Caddy picks the right site), and a DNS route:
@@ -129,7 +137,7 @@ Cloudflare tunnel:
 
 ## 3. Kubernetes
 
-The chart deploys the same eight images and expects four Secrets in the target
+The chart deploys the same eight images and expects five Secrets in the target
 namespace:
 
 ```bash
@@ -138,10 +146,17 @@ helm upgrade --install payments deploy/helm/payments \
   --set image.tag=$(git describe --always --dirty) --wait
 ```
 
-- `payments-signing` — each caller's private key plus auth's token key
-- `payments-trust` — the public halves, mounted at `/etc/echo/trust`
+- `payments-signing` — each caller's private key plus auth's token key; a pod mounts
+  only its own
+- `payments-trust` — the callers' public halves, mounted at `/etc/echo/trust`
+- `payments-jwt-public` — the token keys auth publishes in its JWKS. A caller key must
+  never be here: its holder could mint user tokens, so auth refuses to start
 - `payments-db` — one `*_DATABASE_URL` per service
 - `payments-config` — `WEBHOOK_SECRET_KEY`, `RAIL_INBOUND_TOKEN`
+
+The chart does **not** run migrations, and a service refuses to start on a database
+behind its binary. Before the first install and before each upgrade, run each
+database-owning service's image once with `-migrate` and its `*_DATABASE_URL`.
 
 The chart does **not** deploy Postgres, NATS or Redis: point `nats.url`,
 `redis.url` and the database URLs at the operator's. Probes are `/healthz` and

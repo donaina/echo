@@ -87,6 +87,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("GATEWAY_TRUSTED_PROXIES: %w", err)
 	}
+	clientIPHeader := r.String("GATEWAY_CLIENT_IP_HEADER", "")
 	if err := r.Err(); err != nil {
 		return err
 	}
@@ -148,6 +149,7 @@ func run() error {
 		Signer:         caller.NewSigner("gateway", pair.Private, caller.DefaultTTL),
 		Logger:         logger,
 		TrustedProxies: trustedProxies,
+		ClientIPHeader: clientIPHeader,
 	})
 
 	srv := httpserver.New(httpserver.Options{

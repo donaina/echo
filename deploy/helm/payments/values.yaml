@@ -1,13 +1,15 @@
 # Everything the chart needs to deploy the platform somewhere real.
 #
-# Secrets are NOT in this file. Two Kubernetes Secrets carry them, created from
+# Secrets are NOT in this file. Five Kubernetes Secrets carry them, created from
 # the files in the repository's secrets/ directory:
 #
-#   payments-signing  auth-jwt.pem, gateway.pem, transfer.pem, notification.pem, recon.pem
-#   payments-trust    gateway.pem.pub.pem, transfer.pem.pub.pem,
-#                     notification.pem.pub.pem, recon.pem.pub.pem, auth.pem.pub.pem
-#   payments-db       auth, wallet, transfer, notification, webhook, recon, feed (DB URLs)
-#   payments-config   webhook-secret-key, rail-inbound-token
+#   payments-signing     auth-jwt.pem, gateway.pem, transfer.pem, notification.pem,
+#                        recon.pem; each pod mounts only its own
+#   payments-trust       gateway.pem.pub.pem, transfer.pem.pub.pem,
+#                        notification.pem.pub.pem, recon.pem.pub.pem: caller keys only
+#   payments-jwt-public  auth.pem.pub.pem, and any retired token key still published
+#   payments-db          AUTH_DATABASE_URL, WALLET_DATABASE_URL, ... one per service
+#   payments-config      WEBHOOK_SECRET_KEY, RAIL_INBOUND_TOKEN
 #
 # `make k8s-secrets` creates them in the current namespace.
 
@@ -41,6 +43,10 @@ internal:
 # ingress or pod CIDR.
 gateway:
   trustedProxies: "10.0.0.0/8,172.16.0.0/12"
+  # The header the edge overwrites with the client's address. Set it to
+  # CF-Connecting-IP only when Cloudflare is the only way in; any other proxy
+  # passes a client's own copy through, and the limit is then keyed on a claim.
+  clientIPHeader: ""
 
 rail:
   mode: sim
