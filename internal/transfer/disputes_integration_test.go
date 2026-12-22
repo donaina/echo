@@ -19,7 +19,7 @@ func operator() caller.Identity {
 // case reference makes it so, and the registration is attributed.
 func TestDisputeRegistersOncePerCase(t *testing.T) {
 	f := newFixture(t)
-	svc := transfer.NewService(f.store, nil)
+	svc := transfer.NewService(f.store, f.dest, nil)
 	ctx := context.Background()
 
 	first, err := svc.RegisterDispute(ctx, operator(), "CASE-1", "01J-user",
@@ -50,7 +50,7 @@ func TestDisputeRegistersOncePerCase(t *testing.T) {
 
 func TestDisputeNeedsTheCommandScope(t *testing.T) {
 	f := newFixture(t)
-	svc := transfer.NewService(f.store, nil)
+	svc := transfer.NewService(f.store, f.dest, nil)
 	_, err := svc.RegisterDispute(context.Background(),
 		caller.Identity{Subject: "customer", Scopes: []string{"transfer:create"}},
 		"CASE-2", "01J-user", "reason", []string{"01J-tx"})

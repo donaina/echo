@@ -23,14 +23,16 @@ var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // Service validates a transfer request and opens its saga.
 type Service struct {
-	store *Store
-	wake  func()
+	store       *Store
+	destination Destination
+	wake        func()
 }
 
-// NewService returns a Service. wake is called after a saga is created so the
-// worker starts on it without waiting for the poll.
-func NewService(store *Store, wake func()) *Service {
-	return &Service{store: store, wake: wake}
+// NewService returns a Service. destination is asked before an operator's
+// settlement is applied. wake is called when a saga has work, so the worker
+// starts on it without waiting for the poll.
+func NewService(store *Store, destination Destination, wake func()) *Service {
+	return &Service{store: store, destination: destination, wake: wake}
 }
 
 // CreateCommand is one transfer instruction.
@@ -111,6 +113,9 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	mux.Handle("POST /transfers", money(http.HandlerFunc(h.create)))
 	mux.Handle("GET /transfers/{id}", guard(http.HandlerFunc(h.get)))
 	mux.Handle("POST /commands/dispute/register", money(http.HandlerFunc(h.registerDispute)))
+	mux.Handle("POST /commands/transfer/settle-unknown", money(http.HandlerFunc(h.proposeSettlement)))
+	mux.Handle("POST /commands/transfer/settle-unknown/{id}/approve", money(http.HandlerFunc(h.approveSettlement)))
+	mux.Handle("GET /commands/transfer/settle-unknown/{id}", guard(http.HandlerFunc(h.getSettlement)))
 	mux.Handle("GET /disputes/{id}", guard(http.HandlerFunc(h.getDispute)))
 	if rail != nil {
 		// The switch is not a platform service: it presents the rail
@@ -181,6 +186,65 @@ func disputeBody(d Dispute) map[string]any {
 		"id": d.ID, "case_ref": d.CaseRef, "user_id": d.UserID,
 		"transaction_ids": d.TransactionIDs, "reason": d.Reason,
 		"status": d.Status, "opened_by": d.OpenedBy, "created_at": d.CreatedAt,
+	}
+}
+
+type proposeRequest struct {
+	TransferID string `json:"transfer_id"`
+	SessionID  string `json:"session_id"`
+	Outcome    string `json:"outcome"`
+	Reason     string `json:"reason"`
+	Evidence   string `json:"evidence"`
+}
+
+func (h *handler) proposeSettlement(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[proposeRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	id, _ := caller.From(r.Context())
+	p, err := h.svc.ProposeSettlement(r.Context(), id, ProposeCommand(req))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, proposalBody(p))
+}
+
+func (h *handler) approveSettlement(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[struct {
+		Reason string `json:"reason"`
+	}](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	id, _ := caller.From(r.Context())
+	p, err := h.svc.ApproveSettlement(r.Context(), id, r.PathValue("id"), req.Reason)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proposalBody(p))
+}
+
+func (h *handler) getSettlement(w http.ResponseWriter, r *http.Request) {
+	id, _ := caller.From(r.Context())
+	p, err := h.svc.Settlement(r.Context(), id, r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proposalBody(p))
+}
+
+func proposalBody(p Proposal) map[string]any {
+	return map[string]any{
+		"id": p.ID, "transfer_id": p.TransferID, "session_id": p.SessionID,
+		"outcome": p.Outcome, "reason": p.Reason, "evidence": p.Evidence,
+		"status": p.Status, "proposed_by": p.ProposedBy, "approved_by": p.ApprovedBy,
+		"created_at": p.CreatedAt,
 	}
 }
 

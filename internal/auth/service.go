@@ -54,7 +54,7 @@ func Scopes(r Role) []string {
 	case RoleOperator:
 		return []string{
 			"wallet:read", "wallet:write", "transfer:create", "transfer:read",
-			"command:execute", "dispute:register", "statement:request",
+			"command:execute", "transfer:settle", "dispute:register", "statement:request",
 			"feed:read", "recon:read", "recon:resolve",
 		}
 	default:

@@ -168,7 +168,7 @@ func run() error {
 	go store.ReportStates(ctx, 15*time.Second)
 
 	idemStore := idempotency.NewStore(pool)
-	svc := transfer.NewService(store, orchestrator.Wake)
+	svc := transfer.NewService(store, destination, orchestrator.Wake)
 	railAPI := transfer.NewRailAPI(store, wallet, railToken, logger)
 	internal := transfer.NewHandler(svc, verifier, idempotency.NewMiddleware(idemStore, logger), railAPI)
 	go sweep(ctx, logger, idemStore)

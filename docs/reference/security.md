@@ -128,6 +128,7 @@ Article IX violated by the service that was supposed to enforce it.
 | `transfer:create` | Create transfers | Customer (own only) |
 | `transfer:read` | Read any transfer | Operator |
 | `command:execute` | Place and release review holds | Operator |
+| `transfer:settle` | Propose or approve the outcome of an unknown transfer; never both | Operator |
 | `dispute:register` | Register a dispute | Operator |
 | `statement:request` | Request a statement | Operator |
 | `feed:read` | Read the event feed | Partner, operator |
@@ -216,7 +217,7 @@ Written as an ADR at S9, but the working version lives here from S4.
 | Stolen access token | 15-min life, `sid` denylist, owner checks at the data | A 15-min window |
 | Stolen refresh token | Rotation + reuse detection revokes the family | Theft is detected and contained |
 | Credential stuffing | Rate limits, argon2id cost, lockout with backoff, breached-password check | — |
-| Insider withdraws customer funds | Operators cannot withdraw; every command carries a reason and an actor; all writes attributable | Collusion with a second operator, which is audited |
+| Insider withdraws customer funds | Operators cannot withdraw; every command carries a reason and an actor; all writes attributable; releasing the hold of an unknown transfer takes two operators | Collusion with a second operator, which is audited; for a settled unknown transfer, only the bank's own settlement report shows it |
 | Forged internal caller | Signature required; the S2 shared token is deleted | A compromised gateway key |
 | Replay of a money request | Idempotency keys + fingerprint mismatch rejection | — |
 | Double debit under concurrency | Row locks in sorted order, SERIALIZABLE retry, `available ≤ ledger` | — |

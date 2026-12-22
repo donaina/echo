@@ -43,12 +43,13 @@ blast radius.
   `PAYMENTS_WALLET` with two durable consumers, projects each event once (inbox in the
   same transaction), and serves `GET /v1/feed/events` and `/v1/feed/wallets/{id}` with
   `feed:read`. It owns no source of truth and can be rebuilt from the streams.
-- **The four commands**, and exactly four:
+- **The commands**: the four this stage chose, and a fifth added by ADR 0012:
   | Command | Where | Notes |
   |---|---|---|
   | `transfer.placeHoldForReview` | wallet | A `review` hold: no expiry, no capture, released only by command |
   | `transfer.releaseReviewHold` | wallet | Requires `command:execute` |
   | `dispute.register` | transfer | A case linked to `transaction_ids`; moves no money |
+  | `transfer.settleUnknown` | transfer | Two operators record what happened to a transfer the switch cannot explain; the saga acts on it |
   | `statement.request` | wallet | Renders CSV with totals; `GET /v1/statements/{id}` |
   Every one is attributed, carries a reason, and is idempotent by its key.
 - **Audit** lives next to the fact: `audit_log` in the wallet and transfer databases,
@@ -82,13 +83,14 @@ visibility.
 
 ### The command API (seam C, inbound)
 
-The back office has four ways to *change* the platform. Four, not forty. Every
+The back office has five ways to *change* the platform. Five, not fifty. Every
 addition is an ADR and a review of who is allowed to call it.
 
 | Command | Effect | Why it exists |
 |---|---|---|
 | `transfer.placeHoldForReview` | Places a review hold on a transfer's funds without moving them | A compliance or fraud review must stop money without destroying it |
 | `transfer.releaseReviewHold` | Releases a review hold | The review ended with no finding |
+| `transfer.settleUnknown` | Records the outcome of an unknown transfer, proposed by one operator and approved by another | The answer may exist only at the bank, and the alternative is editing the database ([ADR 0012](../adr/0012-settle-an-unknown-transfer-by-command.md)) |
 | `dispute.register` | Creates a dispute case linked to one or more transactions | Disputes must be traceable to facts |
 | `statement.request` | Generates a statement for an account over a date range | Customers and regulators ask for statements |
 
@@ -103,7 +105,7 @@ addition is an ADR and a review of who is allowed to call it.
       and from `available` calculation until released by command. It cannot be
       captured by any automatic process.
 - [ ] `dispute.register` records the case; it does not move money. Provisional credit
-      is a deliberately excluded fifth command — adding it is an ADR after the pilot,
+      is a deliberately excluded command — adding it is an ADR after the pilot,
       because it changes the institution's risk position.
 - [ ] `statement.request` produces a document asynchronously and delivers it through
       the notification service or a signed download link with a short TTL.

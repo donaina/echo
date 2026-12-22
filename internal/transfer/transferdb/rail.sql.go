@@ -355,6 +355,7 @@ UPDATE rail_instructions
 SET status = $1, rail_ref = $2, code = $3,
     detail = $4, updated_at = now()
 WHERE id = $5
+  AND NOT ($1 = 'unknown' AND status <> 'unknown')
 `
 
 type UpdateRailInstructionParams struct {
@@ -365,6 +366,8 @@ type UpdateRailInstructionParams struct {
 	ID        string
 }
 
+// An answer is never replaced by not knowing: a status query that was in
+// flight when operators settled the instruction may still come back unknown.
 func (q *Queries) UpdateRailInstruction(ctx context.Context, arg UpdateRailInstructionParams) error {
 	_, err := q.db.Exec(ctx, updateRailInstruction,
 		arg.NewStatus,
