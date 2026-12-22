@@ -97,7 +97,7 @@ func TestMovementsAreCountedWhenAnotherClockIsAhead(t *testing.T) {
 	hold := ulid.Make().String()
 	_, err = s.PlaceHold(ctx, saga(alice), hold, alice.ID, 300, "NGN", "", time.Minute)
 	must("hold", err)
-	_, _, err = s.Capture(ctx, saga(alice), hold, "settlement")
+	_, _, err = s.Capture(ctx, saga(alice), hold, "settlement", time.Time{})
 	must("capture", err)
 
 	if got := balance(t, s, alice.ID); got != 450 {

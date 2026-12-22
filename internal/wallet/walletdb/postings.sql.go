@@ -323,14 +323,19 @@ const railNetBetween = `-- name: RailNetBetween :one
 SELECT COALESCE(SUM(e.delta_minor), 0)::bigint AS total, count(*)::bigint AS entries
 FROM entries e
 JOIN accounts a ON a.id = e.account_id
+JOIN transactions t ON t.id = e.transaction_id
 WHERE a.account_type = 'rail' AND a.currency = $1
-  AND e.created_at >= $2 AND e.created_at < $3
+  AND t.value_date >= $2 AND t.value_date < $3
+  -- A value date is never later than its entries, so this drops no row; it
+  -- lets the entries index skip the days before.
+  AND e.created_at >= $4
 `
 
 type RailNetBetweenParams struct {
 	Currency string
+	FromDate pgtype.Date
+	ToDate   pgtype.Date
 	FromTime pgtype.Timestamptz
-	ToTime   pgtype.Timestamptz
 }
 
 type RailNetBetweenRow struct {
@@ -339,7 +344,12 @@ type RailNetBetweenRow struct {
 }
 
 func (q *Queries) RailNetBetween(ctx context.Context, arg RailNetBetweenParams) (RailNetBetweenRow, error) {
-	row := q.db.QueryRow(ctx, railNetBetween, arg.Currency, arg.FromTime, arg.ToTime)
+	row := q.db.QueryRow(ctx, railNetBetween,
+		arg.Currency,
+		arg.FromDate,
+		arg.ToDate,
+		arg.FromTime,
+	)
 	var i RailNetBetweenRow
 	err := row.Scan(&i.Total, &i.Entries)
 	return i, err

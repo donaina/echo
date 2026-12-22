@@ -58,7 +58,7 @@ func TestReviewHoldIsTheBackOfficesAndCannotBeCaptured(t *testing.T) {
 	}
 
 	// The saga cannot capture it.
-	if _, _, err := s.Capture(ctx, saga(alice), hold.ID, ""); !hasCode(err, apperr.Conflict) {
+	if _, _, err := s.Capture(ctx, saga(alice), hold.ID, "", time.Time{}); !hasCode(err, apperr.Conflict) {
 		t.Fatalf("capture of a review hold = %v, want conflict", err)
 	}
 	// The saga cannot release it either.

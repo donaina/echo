@@ -180,6 +180,7 @@ write requires an `Idempotency-Key`.
 | POST | `/{id}/fund` | operator (`wallet:write`) | required | Credit a wallet |
 | POST | `/{id}/withdraw` | owner | required | Debit a wallet |
 | POST | `/holds` | service | by `hold_id` | Reserve money for a saga |
+| POST | `/holds/{id}/commit` | service | by hold state | Stop a hold expiring, before its transfer is sent |
 | POST | `/holds/{id}/capture` | service | by hold state | Turn a hold into a transaction |
 | POST | `/holds/{id}/release` | service | by hold state | Return a reservation |
 | POST | `/transactions/{id}/reverse` | service | by unique reversal | Compensate a capture |
@@ -200,7 +201,10 @@ The wallet's internal API also serves `GET /postings?from=&to=&currency=`
 The hold and reversal routes are the saga's private surface; they are **not** routed
 by the gateway and require the transfer service's `wallet:internal` scope. A hold
 changes `available_balance` and produces no entries. Only a capture posts a
-transaction, and it pays the held money into settlement.
+transaction, and it pays the held money into settlement, or into the rail account when
+the body's `destination` is `rail`. Its optional `value_date` (`YYYY-MM-DD`, never in
+the future) is the business date the movement settles on, and `GET /rail/position` sums
+by that date. A capture body that cannot be read is refused.
 
 The gateway enforces authentication and the coarse scope (`wallet:write` for funding,
 `transfer:create` for transfers); the wallet enforces ownership. A customer's request

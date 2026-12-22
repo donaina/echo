@@ -209,8 +209,18 @@ func (s *Service) PlaceHold(ctx context.Context, actor Actor, cmd HoldCommand) (
 		cmd.Currency, strings.TrimSpace(cmd.Reference), ttl)
 }
 
-// Capture turns a hold into money movement.
-func (s *Service) Capture(ctx context.Context, actor Actor, holdID, destination string) (ledger.Hold, ledger.Transaction, error) {
+// CommitHold stops a hold expiring before its transfer is sent.
+func (s *Service) CommitHold(ctx context.Context, actor Actor, holdID string) (ledger.Hold, error) {
+	id, err := requireID("hold_id", holdID)
+	if err != nil {
+		return ledger.Hold{}, err
+	}
+	return s.store.CommitHold(ctx, actor, id)
+}
+
+// Capture turns a hold into money movement. valueDate is the YYYY-MM-DD
+// business date it settles on, or empty for today.
+func (s *Service) Capture(ctx context.Context, actor Actor, holdID, destination, valueDate string) (ledger.Hold, ledger.Transaction, error) {
 	id, err := requireID("hold_id", holdID)
 	if err != nil {
 		return ledger.Hold{}, ledger.Transaction{}, err
@@ -221,7 +231,16 @@ func (s *Service) Capture(ctx context.Context, actor Actor, holdID, destination 
 	if destination != string(ledger.AccountSettlement) && destination != string(ledger.AccountRail) {
 		return ledger.Hold{}, ledger.Transaction{}, validation("destination", "must be settlement or rail")
 	}
-	return s.store.Capture(ctx, actor, id, destination)
+	var on time.Time
+	if valueDate != "" {
+		if on, err = time.Parse(time.DateOnly, valueDate); err != nil {
+			return ledger.Hold{}, ledger.Transaction{}, validation("value_date", "must be YYYY-MM-DD")
+		}
+		if on.After(time.Now().UTC()) {
+			return ledger.Hold{}, ledger.Transaction{}, validation("value_date", "must not be in the future")
+		}
+	}
+	return s.store.Capture(ctx, actor, id, destination, on)
 }
 
 // Release returns a reservation without moving money.

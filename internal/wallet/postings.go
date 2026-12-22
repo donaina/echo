@@ -310,13 +310,16 @@ func (s *Store) PostingsBetween(ctx context.Context, from, to time.Time, currenc
 	return out, nil
 }
 
-// RailNetBetween is the rail account's net movement over a window: the ledger
-// side of the day the switch will settle.
+// RailNetBetween is the rail account's net movement for the business dates from
+// from up to, not including, to: the ledger side of what the switch settles. It
+// goes by value date, because a transfer applied before midnight can be
+// captured after it.
 func (s *Store) RailNetBetween(ctx context.Context, from, to time.Time, currency string) (int64, error) {
 	row, err := s.q.RailNetBetween(ctx, walletdb.RailNetBetweenParams{
 		Currency: currency,
 		FromTime: pgtype.Timestamptz{Time: from, Valid: true},
-		ToTime:   pgtype.Timestamptz{Time: to, Valid: true},
+		FromDate: pgtype.Date{Time: from, Valid: true},
+		ToDate:   pgtype.Date{Time: to, Valid: true},
 	})
 	if err != nil {
 		return 0, mapError(err)

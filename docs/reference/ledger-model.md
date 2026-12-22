@@ -144,6 +144,10 @@ open ──capture──> captured   (money moved; the hold produced entries)
   └──expire───> expired      (time passed; released by the sweeper)
 ```
 
+An open hold can be **committed**, just before its transfer is sent. It stays `open`
+and still reserves the money, but time no longer ends it: only a capture or a release
+does (ADR 0011).
+
 | Property | Rule |
 |---|---|
 | Amount | Positive, in the account's currency |
@@ -151,7 +155,10 @@ open ──capture──> captured   (money moved; the hold produced entries)
 | Capture | Requires a transaction; the hold links to it |
 | Capture effect | The referenced transaction's entries are the movement |
 | Release | Idempotent; a second release is a distinct result, not an error |
-| Expiry | A safety net for sagas that died; the primary path is explicit release |
+| Commit | Idempotent; refused on an account that cannot be debited, or a hold no longer open. A captured hold is returned as it is |
+| Capture of a committed hold | Not refused by the account's status: the counterparty may already have paid |
+| Capture date | The transaction's `value_date` is the business date it settles on, today unless the caller names an earlier one |
+| Expiry | A safety net for sagas that died; the primary path is explicit release. Never applies to a committed hold |
 | Review holds | Type `review`, never expire, never auto-capture; released only by command |
 
 Holds do not produce entries. A hold is a claim on future money; an entry is money

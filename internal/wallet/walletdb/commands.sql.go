@@ -17,7 +17,7 @@ INSERT INTO holds (id, tenant_id, account_id, amount_minor, currency, reference,
 VALUES ($1, $2, $3, $4,
         $5, $6, $7, 'review',
         now() + interval '100 years')
-RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind
+RETURNING id, tenant_id, account_id, amount_minor, currency, reference, created_by, status, transaction_id, expires_at, created_at, updated_at, kind, committed_at
 `
 
 type CreateReviewHoldParams struct {
@@ -55,6 +55,7 @@ func (q *Queries) CreateReviewHold(ctx context.Context, arg CreateReviewHoldPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Kind,
+		&i.CommittedAt,
 	)
 	return i, err
 }
