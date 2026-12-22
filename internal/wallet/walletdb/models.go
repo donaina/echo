@@ -89,23 +89,24 @@ type IdempotencyKey struct {
 }
 
 type Posting struct {
-	ID              string
-	TransactionID   string
-	TenantID        string
-	OperationType   string
-	AccountID       string
-	CoreAccountRef  string
-	AmountMinor     int64
-	Currency        string
-	ValueDate       pgtype.Date
-	ReferenceNumber string
-	Status          string
-	Attempts        int32
-	NextAttemptAt   pgtype.Timestamptz
-	CoreRef         *string
-	LastError       *string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                string
+	TransactionID     string
+	TenantID          string
+	OperationType     string
+	AccountID         string
+	CoreAccountRef    string
+	AmountMinor       int64
+	Currency          string
+	ValueDate         pgtype.Date
+	ReferenceNumber   string
+	Status            string
+	Attempts          int32
+	NextAttemptAt     pgtype.Timestamptz
+	CoreRef           *string
+	LastError         *string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	ReversesReference *string
 }
 
 type RailCredit struct {

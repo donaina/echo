@@ -112,3 +112,17 @@ func TestRunFailsWhenABreakCannotBeOpened(t *testing.T) {
 		t.Fatalf("run status = %q, want failed", status)
 	}
 }
+
+// TestMockCoreReportsOnlyWhatItBooked: a posting still waiting, or canceled,
+// is not on the core's statement, so a local run opens no break for it.
+func TestMockCoreReportsOnlyWhatItBooked(t *testing.T) {
+	src := fakePayments{
+		withStatus(posting("ECHO-OK", 1), "posted"), withStatus(posting("ECHO-RP", 1), "resolved-posted"),
+		withStatus(posting("ECHO-B", 1), "blocked"), withStatus(posting("ECHO-C", 1), "canceled"),
+		withStatus(posting("ECHO-R", 1), "rejected"),
+	}
+	got, err := recon.NewMockStatement(src).Day(context.Background(), day, "NGN")
+	if err != nil || len(got) != 2 {
+		t.Errorf("statement = %+v, %v; want the two booked postings", got, err)
+	}
+}

@@ -195,3 +195,144 @@ func forceDue(t *testing.T, pool *pgxpool.Pool, transactionID string) {
 		t.Fatalf("make due: %v", err)
 	}
 }
+
+// capturedTransfer is a mapped wallet with one outbound transfer captured.
+func capturedTransfer(t *testing.T) (*wallet.Store, *pgxpool.Pool, ledger.Account, ledger.Transaction) {
+	t.Helper()
+	s, pool, alice, id := heldWallet(t, time.Hour)
+	ctx := context.Background()
+	if _, err := s.UpsertMapping(ctx, alice.ID, coreRef, "savings"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommitHold(ctx, saga(alice), id); err != nil {
+		t.Fatal(err)
+	}
+	_, tx, err := s.Capture(ctx, saga(alice), id, "rail", timeNowAddDate(-1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, again, err := s.Capture(ctx, saga(alice), id, "rail", timeNowAddDate(-1)); err != nil || again.ID != tx.ID {
+		t.Fatalf("repeated capture = %s, %v", again.ID, err)
+	}
+	return s, pool, alice, tx
+}
+
+func work(t *testing.T, w *wallet.PostingWorker) {
+	t.Helper()
+	if _, err := w.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// customerLeg is what the core was told happened to the customer.
+func customerLeg(t *testing.T, op posting.Operation) string {
+	t.Helper()
+	for _, l := range op.Entries {
+		if l.Role == "customer" && l.AmountMinor == op.AmountMinor {
+			return l.Direction
+		}
+	}
+	t.Fatalf("no customer leg in %+v", op)
+	return ""
+}
+
+func countPostings(t *testing.T, pool *pgxpool.Pool, account string) (n int) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM postings WHERE account_id = $1`, account).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestOutboundTransferPosts: the core hears of money that left by a transfer,
+// once, on the day it was booked even when it settles on an earlier one.
+func TestOutboundTransferPosts(t *testing.T) {
+	s, pool, alice, tx := capturedTransfer(t)
+	p := postingFor(t, s, tx.ID)
+	if p.OperationType != "withdraw-wallet" || p.AmountMinor != 100 || p.AccountID != alice.ID {
+		t.Fatalf("posting = %+v", p)
+	}
+	if day := tx.OccurredAt.Format("2006-01-02"); p.ValueDate.Format("2006-01-02") != day {
+		t.Errorf("posted for %s, want the day it was booked, %s", p.ValueDate.Format("2006-01-02"), day)
+	}
+	if n := countPostings(t, pool, alice.ID); n != 1 {
+		t.Errorf("%d postings after a repeated capture, want 1", n)
+	}
+	mock := posting.NewMock()
+	work(t, newWorker(t, s, mock))
+	op, booked := mock.Booked(p.ReferenceNumber)
+	if !booked || customerLeg(t, op) != "debit" || op.CoreAccountRef != coreRef {
+		t.Fatalf("the core booked %+v (%v), want the customer debited", op, booked)
+	}
+}
+
+// TestReversedTransferPostsItsReversal, naming the operation it undoes, and
+// only once the core has answered for that one.
+func TestReversedTransferPostsItsReversal(t *testing.T) {
+	s, pool, alice, tx := capturedTransfer(t)
+	ctx := context.Background()
+	original := postingFor(t, s, tx.ID)
+	mock := posting.NewMock()
+	mock.Script(original.ReferenceNumber, posting.Unknown)
+	worker := newWorker(t, s, mock)
+	work(t, worker)
+
+	back, err := s.Reverse(ctx, saga(alice), tx.ID, "corr", "destination rejected", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversal := postingFor(t, s, back.ID)
+	work(t, worker)
+	if _, sent := mock.Booked(reversal.ReferenceNumber); sent {
+		t.Fatal("reversed at the core before it answered for the original")
+	}
+
+	mock.OnEnquiry(original.ReferenceNumber, posting.Posted)
+	forceDue(t, pool, tx.ID)
+	work(t, worker)
+	forceDue(t, pool, back.ID)
+	work(t, worker)
+	op, sent := mock.Booked(reversal.ReferenceNumber)
+	if !sent || op.OperationType != "reversal" || op.ReversesReference != original.ReferenceNumber ||
+		op.AmountMinor != 100 || customerLeg(t, op) != "credit" {
+		t.Fatalf("the core booked %+v (%v), want the customer credited back", op, sent)
+	}
+}
+
+// TestReversalOfARefusedPostingIsCanceled: the core has nothing to undo, and
+// sending it would credit the customer there for a debit it never made.
+func TestReversalOfARefusedPostingIsCanceled(t *testing.T) {
+	s, _, alice, tx := capturedTransfer(t)
+	original := postingFor(t, s, tx.ID)
+	mock := posting.NewMock()
+	mock.Script(original.ReferenceNumber, posting.Rejected)
+	worker := newWorker(t, s, mock)
+	work(t, worker)
+
+	back, err := s.Reverse(context.Background(), saga(alice), tx.ID, "corr", "destination rejected", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work(t, worker)
+	reversal := postingFor(t, s, back.ID)
+	if _, sent := mock.Booked(reversal.ReferenceNumber); sent || reversal.Status != "canceled" {
+		t.Fatalf("reversal = %s, sent %v; want canceled and never sent", reversal.Status, sent)
+	}
+}
+
+// TestReversingWhatNeverPosted, such as a capture from before captures posted,
+// tells the core nothing.
+func TestReversingWhatNeverPosted(t *testing.T) {
+	s, pool, alice, tx := capturedTransfer(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM postings WHERE transaction_id = $1`, tx.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reverse(ctx, saga(alice), tx.ID, "corr", "destination rejected", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if n := countPostings(t, pool, alice.ID); n != 0 {
+		t.Errorf("%d postings, want none", n)
+	}
+}

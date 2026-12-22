@@ -14,26 +14,28 @@ import (
 const createPosting = `-- name: CreatePosting :one
 INSERT INTO postings (
     id, transaction_id, tenant_id, operation_type, account_id, core_account_ref,
-    amount_minor, currency, value_date, reference_number, status, next_attempt_at, last_error
+    amount_minor, currency, value_date, reference_number, status, next_attempt_at, last_error,
+    reverses_reference
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-          now() + $13::bigint * interval '1 second', $12)
-RETURNING id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at
+          now() + $13::bigint * interval '1 second', $12, $14)
+RETURNING id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at, reverses_reference
 `
 
 type CreatePostingParams struct {
-	ID              string
-	TransactionID   string
-	TenantID        string
-	OperationType   string
-	AccountID       string
-	CoreAccountRef  string
-	AmountMinor     int64
-	Currency        string
-	ValueDate       pgtype.Date
-	ReferenceNumber string
-	Status          string
-	LastError       *string
-	DelaySeconds    int64
+	ID                string
+	TransactionID     string
+	TenantID          string
+	OperationType     string
+	AccountID         string
+	CoreAccountRef    string
+	AmountMinor       int64
+	Currency          string
+	ValueDate         pgtype.Date
+	ReferenceNumber   string
+	Status            string
+	LastError         *string
+	DelaySeconds      int64
+	ReversesReference *string
 }
 
 func (q *Queries) CreatePosting(ctx context.Context, arg CreatePostingParams) (Posting, error) {
@@ -51,6 +53,7 @@ func (q *Queries) CreatePosting(ctx context.Context, arg CreatePostingParams) (P
 		arg.Status,
 		arg.LastError,
 		arg.DelaySeconds,
+		arg.ReversesReference,
 	)
 	var i Posting
 	err := row.Scan(
@@ -71,6 +74,7 @@ func (q *Queries) CreatePosting(ctx context.Context, arg CreatePostingParams) (P
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReversesReference,
 	)
 	return i, err
 }
@@ -87,7 +91,7 @@ UPDATE postings p
 SET attempts = p.attempts + 1, updated_at = now()
 FROM due
 WHERE p.id = due.id
-RETURNING p.id, p.transaction_id, p.tenant_id, p.operation_type, p.account_id, p.core_account_ref, p.amount_minor, p.currency, p.value_date, p.reference_number, p.status, p.attempts, p.next_attempt_at, p.core_ref, p.last_error, p.created_at, p.updated_at
+RETURNING p.id, p.transaction_id, p.tenant_id, p.operation_type, p.account_id, p.core_account_ref, p.amount_minor, p.currency, p.value_date, p.reference_number, p.status, p.attempts, p.next_attempt_at, p.core_ref, p.last_error, p.created_at, p.updated_at, p.reverses_reference
 `
 
 func (q *Queries) DuePostings(ctx context.Context, limit int32) ([]Posting, error) {
@@ -117,6 +121,7 @@ func (q *Queries) DuePostings(ctx context.Context, limit int32) ([]Posting, erro
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReversesReference,
 		); err != nil {
 			return nil, err
 		}
@@ -241,7 +246,7 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) error 
 }
 
 const postingByReference = `-- name: PostingByReference :one
-SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at FROM postings WHERE reference_number = $1
+SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at, reverses_reference FROM postings WHERE reference_number = $1
 `
 
 func (q *Queries) PostingByReference(ctx context.Context, referenceNumber string) (Posting, error) {
@@ -265,12 +270,43 @@ func (q *Queries) PostingByReference(ctx context.Context, referenceNumber string
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReversesReference,
+	)
+	return i, err
+}
+
+const postingByTransaction = `-- name: PostingByTransaction :one
+SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at, reverses_reference FROM postings WHERE transaction_id = $1
+`
+
+func (q *Queries) PostingByTransaction(ctx context.Context, transactionID string) (Posting, error) {
+	row := q.db.QueryRow(ctx, postingByTransaction, transactionID)
+	var i Posting
+	err := row.Scan(
+		&i.ID,
+		&i.TransactionID,
+		&i.TenantID,
+		&i.OperationType,
+		&i.AccountID,
+		&i.CoreAccountRef,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.ValueDate,
+		&i.ReferenceNumber,
+		&i.Status,
+		&i.Attempts,
+		&i.NextAttemptAt,
+		&i.CoreRef,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReversesReference,
 	)
 	return i, err
 }
 
 const postingsBetween = `-- name: PostingsBetween :many
-SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at FROM postings
+SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at, reverses_reference FROM postings
 WHERE value_date BETWEEN $1 AND $2 AND currency = $3
 ORDER BY created_at, id
 `
@@ -308,6 +344,7 @@ func (q *Queries) PostingsBetween(ctx context.Context, arg PostingsBetweenParams
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReversesReference,
 		); err != nil {
 			return nil, err
 		}

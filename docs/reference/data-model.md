@@ -52,7 +52,7 @@ from identity into money, and the wallet treats it as opaque.
 | `rail_credits` | `instruction_id` (primary key), `transaction_id`, `amount_minor`, `currency` | One ledger credit per rail instruction; written with the credit; never expires |
 | `balance_checkpoints` | `account_id`, `as_of_entry_id`, `balance_minor` | Verified cache; deletable |
 | `idempotency_keys` | `scope`, `idempotency_key` (unique together), `request_fingerprint`, `status` | Pruned 24h + retry window |
-| `postings` | `transaction_id`, `reference_number` (unique), `status`, `attempts`, `core_ref`, `value_date` | One per funding or withdrawal; funding/withdrawal only |
+| `postings` | `transaction_id` (unique), `reference_number` (unique), `reverses_reference`, `status`, `attempts`, `core_ref`, `value_date` | One per operation that moves money in or out of the platform, and per reversal of one |
 | `account_mappings` | `payments_account_id`, `core_account_ref`, `core_product`, `status` | Onboarding data; an unmapped account's postings block, never guess |
 | `outbox` | `aggregate_type`, `aggregate_id`, `event_type`, `payload`, `published_at` | Pruned 7 days after publish |
 

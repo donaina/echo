@@ -43,8 +43,13 @@ func postingDelay(attempts int32) time.Duration {
 
 // enqueuePosting writes the posting for a movement in the same transaction as
 // the entries: a posted transaction always has one, or a blocked row saying
-// why it cannot have one (S7).
-func enqueuePosting(ctx context.Context, q *walletdb.Queries, tx ledger.Transaction, account ledger.Account, amount int64) error {
+// why it cannot have one (S7). reverses is the reference of the posting this
+// one undoes, or empty.
+//
+// The core is given the day the entries were written, not the ledger's value
+// date: a transfer captured late belongs to an earlier rail session, and the
+// core may have closed that day.
+func enqueuePosting(ctx context.Context, q *walletdb.Queries, tx ledger.Transaction, account ledger.Account, amount int64, reverses string) error {
 	now := tx.OccurredAt.UTC()
 	reference := fmt.Sprintf("ECHO-%s-%s", now.Format("20060102"), ulid.Make().String()[20:])
 
@@ -76,8 +81,27 @@ func enqueuePosting(ctx context.Context, q *walletdb.Queries, tx ledger.Transact
 		Status:          status,
 		DelaySeconds:    delay,
 		LastError:       nullable(lastError),
+
+		ReversesReference: nullable(reverses),
 	})
 	return err
+}
+
+// enqueueReversal posts the reversal of a transaction the core was told about.
+// One it never heard of, such as an internal transfer, has nothing to undo.
+func enqueueReversal(ctx context.Context, q *walletdb.Queries, reversal ledger.Transaction, originalID string) error {
+	original, err := q.PostingByTransaction(ctx, originalID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	account, err := q.GetAccount(ctx, original.AccountID)
+	if err != nil {
+		return err
+	}
+	return enqueuePosting(ctx, q, reversal, accountFromRow(account), original.AmountMinor, original.ReferenceNumber)
 }
 
 // PostingWorker sends due postings to the core, asks about the ones it could
@@ -144,6 +168,15 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 		return
 	}
 
+	legs, undoes := split(p.OperationType, p.AmountMinor), ""
+	if p.ReversesReference != nil {
+		original, ready := w.reversible(ctx, log, p)
+		if !ready {
+			return
+		}
+		legs, undoes = opposite(split(original.OperationType, p.AmountMinor)), original.ReferenceNumber
+	}
+
 	var result posting.Result
 	if p.Status == "unknown" {
 		// Re-posting an unknown operation is exactly what idempotency keys
@@ -161,7 +194,9 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 			ValueDate:       p.ValueDate.Time.Format("2006-01-02"),
 			ReferenceNumber: p.ReferenceNumber,
 			Narration:       narration(p.OperationType),
-			Entries:         split(p.OperationType, p.AmountMinor),
+			Entries:         legs,
+
+			ReversesReference: undoes,
 		})
 	}
 	if err != nil {
@@ -215,6 +250,30 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 	}
 }
 
+// reversible reports whether a reversal may be sent now. The core can only undo
+// what it booked: a reversal waits for the original's answer, and is canceled
+// when that answer was a refusal.
+func (w *PostingWorker) reversible(ctx context.Context, log *slog.Logger, p walletdb.Posting) (walletdb.Posting, bool) {
+	original, err := w.store.q.PostingByReference(ctx, *p.ReversesReference)
+	if err != nil {
+		log.ErrorContext(ctx, "read the reversed posting", "err", err)
+		return original, false
+	}
+	switch original.Status {
+	case "posted", "resolved-posted":
+		return original, true
+	case "rejected", "resolved-rejected":
+		if err := w.store.q.MarkResolved(ctx, walletdb.MarkResolvedParams{ID: p.ID, NewStatus: "canceled"}); err != nil {
+			log.ErrorContext(ctx, "cancel reversal", "err", err)
+		}
+		postingAttempts.WithLabelValues("canceled").Inc()
+		log.InfoContext(ctx, "reversal canceled: the core never booked the original")
+	default:
+		w.retry(ctx, log, p, "waiting for the core to answer the reversed posting")
+	}
+	return original, false
+}
+
 func (w *PostingWorker) retry(ctx context.Context, log *slog.Logger, p walletdb.Posting, cause string) {
 	delay := postingDelay(p.Attempts)
 	if err := w.store.q.RetryPosting(ctx, walletdb.RetryPostingParams{
@@ -244,12 +303,25 @@ func split(operationType string, amount int64) []posting.Leg {
 	return nil
 }
 
+func opposite(legs []posting.Leg) []posting.Leg {
+	for i := range legs {
+		if legs[i].Direction == "debit" {
+			legs[i].Direction = "credit"
+		} else {
+			legs[i].Direction = "debit"
+		}
+	}
+	return legs
+}
+
 func narration(operationType string) string {
 	switch operationType {
 	case string(ledger.FundWallet):
 		return "Wallet funding"
 	case string(ledger.WithdrawWallet):
 		return "Wallet withdrawal"
+	case string(ledger.Reversal):
+		return "Reversal"
 	}
 	return operationType
 }

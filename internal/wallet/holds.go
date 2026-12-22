@@ -131,7 +131,8 @@ func (s *Store) CommitHold(ctx context.Context, actor Actor, holdID string) (led
 
 // Capture turns a hold into money movement: one balanced transaction from the
 // held account into settlement. Capturing an already captured hold returns the
-// original transaction, so the saga can retry it.
+// original transaction, so the saga can retry it. The money leaves the
+// platform, so the core is told in the same transaction.
 //
 // valueDate is the business date the movement settles on; zero means today.
 func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationType string, valueDate time.Time) (ledger.Hold, ledger.Transaction, error) {
@@ -235,6 +236,9 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationTyp
 			return err
 		}
 		if err := postWith(ctx, q, tx); err != nil {
+			return err
+		}
+		if err := enqueuePosting(ctx, q, tx, src, int64(h.AmountMinor), ""); err != nil {
 			return err
 		}
 		settled, err := q.SettleHold(ctx, walletdb.SettleHoldParams{
