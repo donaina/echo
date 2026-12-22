@@ -193,3 +193,24 @@ func TestEveryAlertHasARunbook(t *testing.T) {
 		}
 	}
 }
+
+// TestImageBuildsWithTheDeclaredGo: a fixed go.mod and an old image ship the
+// vulnerability the fix was for.
+func TestImageBuildsWithTheDeclaredGo(t *testing.T) {
+	version := func(path, pattern string) string {
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(pattern).FindSubmatch(raw)
+		if m == nil {
+			t.Fatalf("%s names no Go version", path)
+		}
+		return string(m[1])
+	}
+	mod := version("go.mod", `(?m)^go (\S+)$`)
+	image := version("Dockerfile", `(?m)^FROM golang:(\S+)`)
+	if mod != image {
+		t.Fatalf("go.mod declares %s, the Dockerfile builds with %s", mod, image)
+	}
+}

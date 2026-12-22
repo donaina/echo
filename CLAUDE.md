@@ -27,6 +27,7 @@ Read the constitution before changing anything that touches money.
 | `make up` | Stack, build, migrate, and run all seven services |
 | `make logs` / `make down` / `make reset` | Follow logs; stop; destroy volumes and rebuild |
 | `make migrate` | Apply every service's embedded migrations |
+| `make vuln` | Known vulnerabilities this code can reach; needs the network |
 | `make generate` | Regenerate the sqlc queries; `make verify` fails when they are stale |
 | `make keys` | Development Ed25519 keys under `secrets/` (token signing, and a caller key per calling service) |
 | `make seed-operator` | Create the local operator account (`ops@echo.local`) |
@@ -121,4 +122,4 @@ These are the constitution's articles where they affect daily work:
 
 ## Deliberately deferred
 
-buf generated-code checks and golangci-lint arrive with the stages that need them; `govulncheck`, an SBOM, and image and secret scans are owed before the pilot (`docs/reference/security.md`). The float, deadline and runbook rules are tests in `internal/platform/boundaries`: in `internal/ledger` and `internal/wallet`, a float that is a measurement is marked `// float: not money`. Do not add a gate that has nothing to check.
+buf generated-code checks and golangci-lint arrive with the stages that need them; an SBOM, and image and secret scans are owed before the pilot (`docs/reference/security.md`). The float, deadline and runbook rules are tests in `internal/platform/boundaries`: in `internal/ledger` and `internal/wallet`, a float that is a measurement is marked `// float: not money`. Do not add a gate that has nothing to check.

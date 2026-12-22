@@ -157,12 +157,13 @@ Ephemeral. Every job starts from a clean checkout.
 | `load` | steady profile | nightly |
 | `chaos` | four scenarios | weekly |
 
-**As built.** The workflow has three jobs. `verify` runs `make verify`: `gofmt`, `go vet`,
+**As built.** The `ci` workflow has three jobs. `verify` runs `make verify`: `gofmt`, `go vet`,
 `staticcheck`, the sqlc freshness check, unit tests under the race detector (the
 boundary, float, deadline and runbook rules among them) and the build, then
 `go mod verify` and `go mod tidy -diff`. `integration` runs `make test-integration`.
 `migrate` applies every migration from empty. Not built: `goimports`, golangci-lint,
-migrating from the previous release, the `security` job, and any schedule; `make
+migrating from the previous release, image and secret scans, and any scheduled test run.
+A second workflow, `vulnerabilities`, runs `govulncheck` on every change and weekly. `make
 test-contract`, `make test-e2e`, `make loadtest` and `make chaos` are run by hand.
 
 A red gate stops the merge. A flaky gate is fixed in the week it appears; it is not
