@@ -72,6 +72,7 @@ type Hold struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Kind          string
+	CommittedAt   pgtype.Timestamptz
 }
 
 type IdempotencyKey struct {

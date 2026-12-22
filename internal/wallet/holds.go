@@ -75,10 +75,66 @@ func (s *Store) PlaceHold(ctx context.Context, actor Actor, holdID, accountID st
 	return out, nil
 }
 
+// CommitHold stops a hold expiring, because its transfer is about to be sent.
+// It is the last point at which the account can refuse: afterwards the switch
+// may have paid, and Capture records that whatever the account's status.
+//
+// Committing twice returns the first commit. A hold already captured is
+// returned as it is, since its money is already secured. One that expired or was
+// released is a conflict, and the transfer must not be sent.
+func (s *Store) CommitHold(ctx context.Context, actor Actor, holdID string) (ledger.Hold, error) {
+	row, err := s.q.GetHold(ctx, holdID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ledger.Hold{}, apperr.New(apperr.Conflict, "no hold with that id")
+	}
+	if err != nil {
+		return ledger.Hold{}, mapError(err)
+	}
+
+	var out ledger.Hold
+	err = s.withAccountLocks(ctx, []string{row.AccountID}, func(ctx context.Context, q *walletdb.Queries, locked map[string]ledger.Account) error {
+		if err := Authorize(actor, locked[row.AccountID], NeedInternal); err != nil {
+			return err
+		}
+		// The sweeper takes no account lock, so the hold's own row lock is
+		// what decides between a commit and an expiry.
+		held, err := q.LockHold(ctx, holdID)
+		if err != nil {
+			return err
+		}
+		h := holdFromRow(held)
+		if h.Kind == "review" {
+			return apperr.New(apperr.Conflict, "a review hold cannot be committed")
+		}
+		if h.Status == ledger.HoldCaptured || h.Status == ledger.HoldOpen && h.CommittedAt != nil {
+			out = h
+			return nil
+		}
+		if h.Status != ledger.HoldOpen {
+			return apperr.New(apperr.Conflict, fmt.Sprintf("hold is %s, not open", h.Status))
+		}
+		if err := debitable(locked[row.AccountID]); err != nil {
+			return err
+		}
+		committed, err := q.CommitHold(ctx, holdID)
+		if err != nil {
+			return err
+		}
+		out = holdFromRow(committed)
+		return nil
+	})
+	if err != nil {
+		return ledger.Hold{}, err
+	}
+	return out, nil
+}
+
 // Capture turns a hold into money movement: one balanced transaction from the
 // held account into settlement. Capturing an already captured hold returns the
 // original transaction, so the saga can retry it.
-func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationType string) (ledger.Hold, ledger.Transaction, error) {
+//
+// valueDate is the business date the movement settles on; zero means today.
+func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationType string, valueDate time.Time) (ledger.Hold, ledger.Transaction, error) {
 	row, err := s.q.GetHold(ctx, holdID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ledger.Hold{}, ledger.Transaction{}, apperr.New(apperr.Conflict, "no hold with that id")
@@ -147,8 +203,10 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationTyp
 
 		src := locked[source.ID]
 		dst := locked[destination.ID]
-		if err := debitable(src); err != nil {
-			return err
+		if h.CommittedAt == nil {
+			if err := debitable(src); err != nil {
+				return err
+			}
 		}
 		if err := creditable(dst); err != nil {
 			return err
@@ -157,14 +215,18 @@ func (s *Store) Capture(ctx context.Context, actor Actor, holdID, destinationTyp
 			return mismatch(h.Currency, src.Currency)
 		}
 
+		now := time.Now().UTC()
+		if valueDate.IsZero() {
+			valueDate = now
+		}
 		tx, err := ledger.Build([]ledger.Leg{
 			{AccountID: src.ID, DeltaMinor: -h.AmountMinor, Currency: h.Currency},
 			{AccountID: dst.ID, DeltaMinor: h.AmountMinor, Currency: h.Currency},
 		}, ledger.NewTransaction{
 			TenantID:      h.TenantID,
 			OperationType: ledger.WithdrawWallet,
-			OccurredAt:    time.Now().UTC(),
-			ValueDate:     time.Now().UTC(),
+			OccurredAt:    now,
+			ValueDate:     valueDate,
 			CorrelationID: "hold-capture-" + h.ID,
 			CreatedBy:     "wallet",
 			Reference:     h.Reference,
@@ -255,7 +317,8 @@ func (s *Store) Release(ctx context.Context, actor Actor, holdID string, audits 
 }
 
 // ExpireHolds releases holds past their deadline. It is a safety net for a
-// saga that died, not the primary path.
+// saga that died, not the primary path. A committed hold is never expired: its
+// transfer may have been sent.
 func (s *Store) ExpireHolds(ctx context.Context) (int64, error) {
 	rows, err := s.q.ExpireHolds(ctx)
 	if err != nil {
@@ -291,7 +354,12 @@ func availableIn(ctx context.Context, q *walletdb.Queries, accountID string) (in
 }
 
 func holdFromRow(h walletdb.Hold) ledger.Hold {
+	var committedAt *time.Time
+	if h.CommittedAt.Valid {
+		committedAt = &h.CommittedAt.Time
+	}
 	return ledger.Hold{
+		CommittedAt:   committedAt,
 		ID:            h.ID,
 		TenantID:      h.TenantID,
 		AccountID:     h.AccountID,

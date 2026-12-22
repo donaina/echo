@@ -48,7 +48,7 @@ from identity into money, and the wallet treats it as opaque.
 | `accounts` | `id`, `tenant_id`, `owner_ref`, `account_type`, `currency`, `status`, `version` | See `ledger-model.md` |
 | `transactions` | `id`, `tenant_id`, `operation_type`, `status`, `occurred_at`, `value_date`, `reference`, `reverses_id` | Append-only except `status` and reversal link |
 | `entries` | `id`, `tenant_id`, `transaction_id`, `account_id`, `delta_minor`, `currency` | Append-only; no update, no delete grant |
-| `holds` | `id`, `account_id`, `amount_minor`, `status`, `expires_at`, `transaction_id` | Lifecycle in `ledger-model.md` |
+| `holds` | `id`, `account_id`, `amount_minor`, `status`, `expires_at`, `committed_at`, `transaction_id` | Lifecycle in `ledger-model.md` |
 | `rail_credits` | `instruction_id` (primary key), `transaction_id`, `amount_minor`, `currency` | One ledger credit per rail instruction; written with the credit; never expires |
 | `balance_checkpoints` | `account_id`, `as_of_entry_id`, `balance_minor` | Verified cache; deletable |
 | `idempotency_keys` | `scope`, `idempotency_key` (unique together), `request_fingerprint`, `status` | Pruned 24h + retry window |

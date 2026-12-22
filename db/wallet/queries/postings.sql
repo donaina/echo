@@ -83,5 +83,9 @@ SELECT * FROM postings WHERE reference_number = $1;
 SELECT COALESCE(SUM(e.delta_minor), 0)::bigint AS total, count(*)::bigint AS entries
 FROM entries e
 JOIN accounts a ON a.id = e.account_id
+JOIN transactions t ON t.id = e.transaction_id
 WHERE a.account_type = 'rail' AND a.currency = sqlc.arg(currency)
-  AND e.created_at >= sqlc.arg(from_time) AND e.created_at < sqlc.arg(to_time);
+  AND t.value_date >= sqlc.arg(from_date) AND t.value_date < sqlc.arg(to_date)
+  -- A value date is never later than its entries, so this drops no row; it
+  -- lets the entries index skip the days before.
+  AND e.created_at >= sqlc.arg(from_time);

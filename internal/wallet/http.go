@@ -43,6 +43,7 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 	mux.Handle("GET /wallets/{id}/entries", guard(http.HandlerFunc(h.entries)))
 	mux.Handle("POST /rail/credits", money(http.HandlerFunc(h.railCredit)))
 	mux.Handle("POST /holds", guard(http.HandlerFunc(h.placeHold)))
+	mux.Handle("POST /holds/{id}/commit", guard(http.HandlerFunc(h.commit)))
 	mux.Handle("POST /holds/{id}/capture", guard(http.HandlerFunc(h.capture)))
 	mux.Handle("POST /holds/{id}/release", guard(http.HandlerFunc(h.release)))
 	mux.Handle("POST /transactions/{id}/reverse", guard(http.HandlerFunc(h.reverse)))
@@ -457,16 +458,31 @@ func (h *handler) placeHold(w http.ResponseWriter, r *http.Request) {
 
 type captureRequest struct {
 	Destination string `json:"destination"`
+	ValueDate   string `json:"value_date"`
+}
+
+func (h *handler) commit(w http.ResponseWriter, r *http.Request) {
+	hold, err := h.svc.CommitHold(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, holdBody(hold))
 }
 
 func (h *handler) capture(w http.ResponseWriter, r *http.Request) {
 	req := captureRequest{Destination: r.URL.Query().Get("destination")}
-	if r.Body != nil {
-		if decoded, err := decode[captureRequest](w, r); err == nil {
-			req = decoded
+	// The body is optional, but one that cannot be read is refused: falling
+	// back to the defaults would pay the wrong account on the wrong day.
+	if r.ContentLength != 0 {
+		decoded, err := decode[captureRequest](w, r)
+		if err != nil {
+			apperr.Write(w, r, err)
+			return
 		}
+		req = decoded
 	}
-	hold, tx, err := h.svc.Capture(r.Context(), actor(r), r.PathValue("id"), req.Destination)
+	hold, tx, err := h.svc.Capture(r.Context(), actor(r), r.PathValue("id"), req.Destination, req.ValueDate)
 	if err != nil {
 		apperr.Write(w, r, err)
 		return
@@ -508,7 +524,9 @@ type holdResponse struct {
 	Status        string    `json:"status"`
 	TransactionID *string   `json:"transaction_id,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at"`
-	CreatedAt     time.Time `json:"created_at"`
+	// CommittedAt is set once the hold no longer expires.
+	CommittedAt *time.Time `json:"committed_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 type captureResponse struct {
@@ -526,6 +544,7 @@ func holdBody(h ledger.Hold) holdResponse {
 		Status:        string(h.Status),
 		TransactionID: h.TransactionID,
 		ExpiresAt:     h.ExpiresAt,
+		CommittedAt:   h.CommittedAt,
 		CreatedAt:     h.CreatedAt,
 	}
 }

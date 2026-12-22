@@ -179,6 +179,7 @@ type Hold struct {
 	Status        HoldStatus
 	TransactionID *string
 	ExpiresAt     time.Time
+	CommittedAt   *time.Time // set once its transfer may have been sent; it no longer expires
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
