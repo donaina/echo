@@ -13,7 +13,7 @@ import (
 // commit together, so a retry after a failed audit registers it properly.
 func TestDisputeWithoutItsAuditIsNotRegistered(t *testing.T) {
 	f := newFixture(t)
-	svc := transfer.NewService(f.store, nil)
+	svc := transfer.NewService(f.store, f.dest, nil)
 	ctx := context.Background()
 	exec := func(sql string) {
 		if _, err := f.pool.Exec(ctx, sql); err != nil {

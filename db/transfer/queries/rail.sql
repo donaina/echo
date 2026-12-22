@@ -38,10 +38,13 @@ ON CONFLICT (transfer_id) DO NOTHING;
 SELECT enquiry_ref FROM name_enquiries WHERE transfer_id = $1;
 
 -- name: UpdateRailInstruction :exec
+-- An answer is never replaced by not knowing: a status query that was in
+-- flight when operators settled the instruction may still come back unknown.
 UPDATE rail_instructions
 SET status = sqlc.arg(new_status), rail_ref = sqlc.arg(rail_ref), code = sqlc.arg(code),
     detail = sqlc.arg(detail), updated_at = now()
-WHERE id = sqlc.arg(id);
+WHERE id = sqlc.arg(id)
+  AND NOT (sqlc.arg(new_status) = 'unknown' AND status <> 'unknown');
 
 -- name: RailInstructionsForSession :many
 SELECT * FROM rail_instructions WHERE session_id = $1 ORDER BY created_at, id;

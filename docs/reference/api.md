@@ -318,11 +318,14 @@ signatures are `Webhook-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." 
 | POST | `/statement/request` | operator scope | Request a statement |
 | POST | `/transfer/place-hold-for-review` | operator scope | Review hold |
 | POST | `/transfer/release-review-hold` | operator scope | Release review hold |
+| POST | `/transfer/settle-unknown` | `transfer:settle` | Propose what happened to an unknown transfer |
+| GET | `/transfer/settle-unknown/{id}` | `transfer:settle` | Read a proposal before approving it |
+| POST | `/transfer/settle-unknown/{id}/approve` | `transfer:settle`, another person | Approve it |
 
 Every command requires `command_id` (an idempotency key) and a `reason`. The actor is
 taken from the authenticated service identity, never from the body.
 
-**Built (Stage 9).** All four are routed by the gateway with `command:execute`:
+**Built (Stage 9).** Routed by the gateway with `command:execute`, except `settle-unknown`:
 
 - `place-hold-for-review` takes a review hold: it reduces available balance, never
   expires, cannot be captured by any automatic path, and is released only by the
@@ -332,6 +335,14 @@ taken from the authenticated service identity, never from the body.
   The case reference makes it idempotent beyond its key.
 - `statement/request` renders a CSV for an account over a date range and returns it
   with its totals; `GET /v1/statements/{id}` reads it back.
+- `transfer/settle-unknown` (ADR 0012) takes `transfer_id`, `outcome` (`applied` or
+  `refused`), `reason` and `evidence`, plus `session_id` when no instruction was
+  recorded. It changes nothing until a different operator approves it with a `reason`.
+  Approval asks the switch once more and answers with `status`: `approved`, or
+  `overtaken` when the switch or the saga already had an answer, which stands. It is
+  refused with `conflict` if the transfer is not `resolving`, `settlement_cycle_open` if
+  a refusal comes before the session's day has ended, and `dependency_unavailable` if
+  the switch cannot be reached.
 
 ### Feed (`/v1/feed`)
 

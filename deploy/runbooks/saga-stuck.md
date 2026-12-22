@@ -32,13 +32,34 @@ ORDER BY state_entered_at LIMIT 20;
 5. A stuck `resolving` is the switch. If `last_error` is the status query
    failing, the rail is down: wait for it. If the switch keeps answering
    unknown, ask the operator of the switch about the instruction (the transfer
-   id) in its session (`rail_instructions.session_id`).
+   id) in its session (`rail_instructions.session_id`), then settle it as below.
 6. `last_error` saying **no outbound instruction recorded** is a transfer
    parked before instructions were recorded ahead of the send. It may have
    gone out, and no session was written down: ask the switch about the
    transfer id in each session from the saga's `created_at` to the time it
-   entered `resolving`. Until an operator command exists to act on the
-   answer (ADR pending), escalate with what the switch said.
+   entered `resolving`, then settle it as below and name that session.
+
+**Settling an unknown transfer.** Two operators with `transfer:settle`. Use it
+only with an answer from the bank or its settlement report, never a guess.
+1. The first proposes: `POST /v1/commands/transfer/settle-unknown` with
+   `transfer_id`, `outcome` (`applied` or `refused`), `reason`, `evidence`.
+2. The second reads the proposal and the evidence, then approves:
+   `POST /v1/commands/transfer/settle-unknown/{id}/approve` with a `reason`.
+3. `overtaken` means the switch answered first, and its answer is used.
+   `settlement_cycle_open` means the switch may still pay: wait for the day to
+   end. `dependency_unavailable` means it could not be asked: try again.
+
+If a proposal is wrong, propose again; the newer one replaces it. An approved
+one cannot be undone here, and **reconciliation will not notice it was wrong**:
+it compares the ledger with our own record of the answer. When the bank's
+settlement report for that session arrives, check every approved proposal
+against it:
+
+```sql
+SELECT p.transfer_id, p.outcome, p.evidence, p.proposed_by, p.approved_by
+FROM settlement_proposals p
+WHERE p.status = 'approved' AND p.session_id = 'nip-YYYYMMDD';
+```
 
 **What not to do.** Do not compensate a saga whose remote outcome is unknown,
 and do not release its hold. Query it; never decide on a guess (Article VII).

@@ -58,6 +58,7 @@ What this makes easy, what it makes hard, and what we will have to live with.
 | [0009](0009-row-locks-not-serializable.md) | Row locks, not serializable, for money movements | Accepted |
 | [0010](0010-threat-model.md) | Threat model for the pilot | Accepted |
 | [0011](0011-capture-on-applied.md) | An outbound transfer's hold is captured only when the rail applies it | Accepted |
+| [0012](0012-settle-an-unknown-transfer-by-command.md) | Two operators can settle a transfer the switch cannot explain | Accepted |
 
 ## When to write one
 

@@ -99,6 +99,20 @@ type SettlementCycle struct {
 	ClosedAt         pgtype.Timestamptz
 }
 
+type SettlementProposal struct {
+	ID         string
+	TransferID string
+	SessionID  string
+	Outcome    string
+	Reason     string
+	Evidence   string
+	Status     string
+	ProposedBy string
+	ApprovedBy *string
+	CreatedAt  pgtype.Timestamptz
+	ClosedAt   pgtype.Timestamptz
+}
+
 type TransferSaga struct {
 	ID             string
 	TenantID       string
