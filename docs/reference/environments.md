@@ -89,7 +89,7 @@ than the feature they were about to write.
 |---|---|---|
 | Go | 1.26 | The toolchain the module declares |
 | PostgreSQL | 17 | One instance, one database per service, separate roles |
-| NATS | 2.x with JetStream | Streams created by `deploy/nats/` on start |
+| NATS | 2.x with JetStream | Streams created by the services on start (`internal/platform/natsx`) |
 | Redis | 7.x | Rate limits, session denylist, projections only |
 
 Every service gets its own database and its own role:
@@ -112,6 +112,11 @@ is how Article IV is enforced at the database rather than by convention, and it 
 enforced locally too.
 
 ### Fixtures
+
+**As built.** Neither `make seed` nor the `make mock-core` and `make mock-rail` commands
+below exist. `make seed-operator` creates the operator; users and wallets are made
+through the API, as `deploy/e2e/journey.sh` does. The mocks are chosen by `CORE_MODE` and
+`RAIL_MODE`, and their failure modes are scripted from tests.
 
 `make seed` creates:
 
@@ -151,6 +156,14 @@ Ephemeral. Every job starts from a clean checkout.
 | `e2e` | full stack journey | nightly |
 | `load` | steady profile | nightly |
 | `chaos` | four scenarios | weekly |
+
+**As built.** The workflow has three jobs. `verify` runs `make verify`: `gofmt`, `go vet`,
+`staticcheck`, the sqlc freshness check, unit tests under the race detector (the
+boundary, float, deadline and runbook rules among them) and the build, then
+`go mod verify` and `go mod tidy -diff`. `integration` runs `make test-integration`.
+`migrate` applies every migration from empty. Not built: `goimports`, golangci-lint,
+migrating from the previous release, the `security` job, and any schedule; `make
+test-contract`, `make test-e2e`, `make loadtest` and `make chaos` are run by hand.
 
 A red gate stops the merge. A flaky gate is fixed in the week it appears; it is not
 retried into greenness.
@@ -273,7 +286,7 @@ reason to move the source of truth into the payments platform.
 | Pilot | Operator sandbox | TBD at S8 | — |
 | Production | Operator production | TBD at S8 | — |
 
-The rail's code mapping table (`internal/rail/nip/codes.go`) is versioned with the
+The rail's code mapping table (`internal/transfer/rail/codes.go`) is versioned with the
 record: an operator that changes its response codes changes the mapping, and the change
 is reviewed against the operator's specification.
 

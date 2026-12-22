@@ -121,4 +121,4 @@ These are the constitution's articles where they affect daily work:
 
 ## Deliberately deferred
 
-buf generated-code checks, golangci-lint, the contract and end-to-end test tiers, and the deadline-to-unknown lint rule arrive with the stages that need them. Do not add a gate that has nothing to check.
+buf generated-code checks and golangci-lint arrive with the stages that need them; `govulncheck`, an SBOM, and image and secret scans are owed before the pilot (`docs/reference/security.md`). The float, deadline and runbook rules are tests in `internal/platform/boundaries`: in `internal/ledger` and `internal/wallet`, a float that is a measurement is marked `// float: not money`. Do not add a gate that has nothing to check.
