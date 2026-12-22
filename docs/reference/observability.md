@@ -211,14 +211,16 @@ actually exports today: `echo_http_requests_total`, `echo_http_request_duration_
 `echo_transfer_sagas_by_state`, `echo_notifications_sent_total`,
 `echo_webhook_attempts_total`, `echo_balance_derivation_duration_seconds`,
 `echo_balance_checkpoints_created_total`, `echo_balance_checkpoints_deleted_total`,
-and `echo_ledger_integrity_breaks_open`. The metric names below remain the
-target set; one is deleted rather than added when it has no consumer.
+`echo_ledger_integrity_breaks_open`, `echo_posting_attempts_total` and
+`echo_transfer_saga_oldest_seconds`. The other names in the catalogue remain the
+target set; one is deleted rather than added when it has no consumer. The four
+dashboards are not built either.
 
 ## Alerting
 
 Alerts are defined in `deploy/alerts/` as Prometheus rules, reviewed in pull requests.
 Every alert has `runbook:` and `severity:` annotations, and a runbook that does not exist
-fails the build.
+fails the build: a test in `internal/platform/boundaries` checks each one.
 
 ### Severities
 
@@ -243,6 +245,13 @@ fails the build.
 | `BalanceDerivationSlow` | p99 `echo_balance_derivation_duration_seconds` > 0.05 | warning |
 | `WebhookDeadLetter` | any delivery reaches dead letter | warning |
 | `HoldLeak` | `echo_holds_expired_total` rising faster than expected | warning |
+
+**As built.** `deploy/alerts/payments.yml` has seven: `LedgerIntegrityBreak`,
+`BalanceDerivationSlow`, `OutboxLagging`, `SagaStuck` and `SagaUnresolved` (both on
+`echo_transfer_saga_oldest_seconds`), `WebhookDeadLetters` and
+`NotificationDeadLetters`. The others above, and the burn-rate alerts below, are not
+built. `CoreRejected` could be written today, since its metric exists; the rest need a
+metric first.
 
 ### SLO burn-rate alerting
 
@@ -280,6 +289,10 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `rail-unknown.md`
 - `webhook-dead-letter.md`
 - `postgres-failover.md`
+
+**As built.** `unknown-outcome.md`, `posting-rejected.md`, `rail-unknown.md` and
+`postgres-failover.md` are not written; `saga-stuck.md` covers a transfer whose outcome
+is unknown.
 
 ---
 

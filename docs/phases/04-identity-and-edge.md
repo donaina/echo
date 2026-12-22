@@ -216,7 +216,7 @@ becomes meaningful (a user id) and gains a validation that it is a ULID.
 - [ ] A security review of the auth service and gateway is recorded as an ADR or a
       review note.
 - [ ] Secrets are loaded from the environment or a secret store; none are in the repo.
-      A secret scanner runs in CI.
+      A secret scanner runs in CI. (Not built yet; see `reference/security.md`.)
 - [ ] `reference/security.md` documents the token model, key rotation and rate limits.
 - [ ] The S2 service token is deleted with a commit message that says why.
 

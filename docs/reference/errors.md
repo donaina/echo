@@ -147,8 +147,9 @@ Rules:
 - An unexpected error is wrapped as `internal_error` at the transport boundary, logged
   with its stack, and returned without the stack.
 - A context deadline on a money call maps to `Unknown`, never to a failure code.
-  **(Article VII.)** A lint rule checks this: `context.DeadlineExceeded` may not appear
-  in a `return` with a non-unknown code.
+  **(Article VII.)** A test in `internal/platform/boundaries` checks this: only
+  `internal/platform/errors` may mention a deadline error, and it maps one to
+  `outcome_unknown`.
 - Errors carry no PII in `Message` or `Meta`; identifiers only.
 
 ## Retry guidance for clients

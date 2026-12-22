@@ -19,7 +19,7 @@ var (
 	derivationDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "echo_balance_derivation_duration_seconds",
 		Help:    "Balance derivation time, by whether a checkpoint was used.",
-		Buckets: []float64{.001, .002, .005, .01, .02, .05, .1, .25, .5},
+		Buckets: []float64{.001, .002, .005, .01, .02, .05, .1, .25, .5}, // float: not money
 	}, []string{"kind"})
 
 	checkpointsCreated = promauto.NewCounter(prometheus.CounterOpts{
@@ -191,7 +191,7 @@ func (s *Store) IntegritySweep(ctx context.Context, limit int32) (checked, break
 		}
 		_ = ok
 	}
-	integrityBreaks.Set(float64(breaks))
+	integrityBreaks.Set(float64(breaks)) // float: not money
 	return checked, breaks, nil
 }
 
