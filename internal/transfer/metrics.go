@@ -21,8 +21,9 @@ var sagaOldestGauge = promauto.NewGaugeVec(prometheus.GaugeOpts{
 // sagaStates is every state the gauges report, so a state that empties reads
 // zero rather than keeping its last value.
 var sagaStates = []string{
-	StateReceived, StateReserved, StateDebited, StateCompleted,
-	StateFailed, StateCompensating, StateResolving,
+	StateReceived, StateReserved, StateSending, StateResolving,
+	StateApplied, StateReleasing, StateDebited, StateCompensating,
+	StateCompleted, StateFailed,
 }
 
 // ReportStates refreshes the state gauge until ctx ends. The gauge is the

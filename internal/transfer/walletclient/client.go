@@ -47,9 +47,28 @@ func (c *Client) Hold(ctx context.Context, holdID, accountID string, amount int6
 	}, nil)
 }
 
-// Capture turns the hold into money movement and returns the transaction id
-// compensation will reverse.
-func (c *Client) Capture(ctx context.Context, holdID, destination string) (string, error) {
+// Commit stops the hold expiring, so the transfer may be sent. captured is
+// true for a hold that was already captured.
+func (c *Client) Commit(ctx context.Context, holdID string) (captured bool, err error) {
+	var out struct {
+		Status string `json:"status"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/holds/"+holdID+"/commit", nil, &out); err != nil {
+		return false, err
+	}
+	switch out.Status {
+	case "open":
+		return false, nil
+	case "captured":
+		return true, nil
+	default:
+		return false, fmt.Errorf("wallet: commit answered with hold status %q", out.Status)
+	}
+}
+
+// Capture turns the hold into money movement on valueDate, or today if it is
+// zero, and returns the transaction id.
+func (c *Client) Capture(ctx context.Context, holdID, destination string, valueDate time.Time) (string, error) {
 	var out struct {
 		Transaction struct {
 			TransactionID string `json:"transaction_id"`
@@ -58,6 +77,9 @@ func (c *Client) Capture(ctx context.Context, holdID, destination string) (strin
 	body := map[string]string{}
 	if destination != "" {
 		body["destination"] = destination
+	}
+	if !valueDate.IsZero() {
+		body["value_date"] = valueDate.Format(time.DateOnly)
 	}
 	if err := c.do(ctx, http.MethodPost, "/holds/"+holdID+"/capture", body, &out); err != nil {
 		return "", err
@@ -68,7 +90,7 @@ func (c *Client) Capture(ctx context.Context, holdID, destination string) (strin
 	return out.Transaction.TransactionID, nil
 }
 
-// Release returns the reservation when the transfer fails before capture.
+// Release returns the reservation when the transfer was not applied.
 func (c *Client) Release(ctx context.Context, holdID string) error {
 	return c.do(ctx, http.MethodPost, "/holds/"+holdID+"/release",
 		map[string]string{"reason": "transfer failed"}, nil)
@@ -135,6 +157,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("wallet: %s %s: status %d", method, path, resp.StatusCode)
 	case problem.Code == "request_in_progress":
 		return fmt.Errorf("wallet: %s %s: request in progress", method, path)
+	case problem.Code == "":
+		// Not the wallet's own answer: a proxy, or a wallet too old to know
+		// the route. It decides nothing about the transfer.
+		return fmt.Errorf("wallet: %s %s: status %d with no code", method, path, resp.StatusCode)
 	default:
 		return &transfer.Rejection{Code: problem.Code, Detail: problem.Detail}
 	}

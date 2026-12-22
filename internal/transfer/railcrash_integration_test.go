@@ -72,9 +72,9 @@ func newRailRig(t *testing.T) *railRig {
 	return &railRig{fixture: f, sim: sim, cal: cal, dest: dest, orch: orch}
 }
 
-// lostAttempt takes the saga to debited, as a worker does, then runs the
+// lostAttempt takes the saga to sending, as a worker does, then runs the
 // credit step as one that dies before it records what the switch said: the
-// saga is still debited, and will run it again.
+// saga is still sending, and will run it again.
 func (r *railRig) lostAttempt(t *testing.T, s transfer.Saga) {
 	t.Helper()
 	for range 10 {
@@ -82,7 +82,7 @@ func (r *railRig) lostAttempt(t *testing.T, s transfer.Saga) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.State == transfer.StateDebited {
+		if got.State == transfer.StateSending {
 			break
 		}
 		if got.State != transfer.StateReceived && got.State != transfer.StateReserved {
@@ -163,16 +163,16 @@ func TestUnconfirmedSendParks(t *testing.T) {
 	if got := r.drive(t, s.ID); got.State != transfer.StateResolving {
 		t.Fatalf("state = %s, want resolving", got.State)
 	}
-	if got := r.wallet.balanceOf("alice"); got != 8_000 || r.sim.transfers != 0 {
-		t.Fatalf("alice = %d, sends = %d; want 8000 and none", got, r.sim.transfers)
+	if got, held := r.wallet.balanceOf("alice"), r.wallet.openHolds("alice"); got != 10_000 || held != 2_000 || r.sim.transfers != 0 {
+		t.Fatalf("alice = %d, held = %d, sends = %d; want 10000, 2000 held and none", got, held, r.sim.transfers)
 	}
 
 	r.sim.OnQuery(s.ID, rail.Rejected)
 	if got := r.drive(t, s.ID); got.State != transfer.StateFailed {
 		t.Fatalf("state = %s after the switch refused it", got.State)
 	}
-	if got := r.wallet.balanceOf("alice"); got != 10_000 {
-		t.Fatalf("alice = %d, want a refund", got)
+	if got, held := r.wallet.balanceOf("alice"), r.wallet.openHolds("alice"); got != 10_000 || held != 0 {
+		t.Fatalf("alice = %d, held = %d; want 10000 and the hold released", got, held)
 	}
 }
 
@@ -187,8 +187,8 @@ func TestNothingIsSentUnrecorded(t *testing.T) {
 		}
 	}
 	exec(`ALTER TABLE rail_instructions RENAME TO away`)
-	if got := r.drive(t, s.ID); got.State != transfer.StateDebited || r.sim.transfers != 0 {
-		t.Fatalf("state = %s, sends = %d; want debited and none", got.State, r.sim.transfers)
+	if got := r.drive(t, s.ID); got.State != transfer.StateSending || r.sim.transfers != 0 {
+		t.Fatalf("state = %s, sends = %d; want sending and none", got.State, r.sim.transfers)
 	}
 	exec(`ALTER TABLE away RENAME TO rail_instructions`)
 	exec(`UPDATE transfer_sagas SET next_attempt_at = now(), attempts = 0`)
@@ -221,6 +221,9 @@ func TestEnquiryNamesTheSessionItWasSentIn(t *testing.T) {
 	}
 	if r.sim.askedSession != "nip-yesterday" {
 		t.Errorf("asked about session %q", r.sim.askedSession)
+	}
+	if got := r.wallet.holds[s.ID].valueDate; !got.Equal(yesterday) {
+		t.Errorf("captured on %s, want yesterday: the day the switch settles it", got)
 	}
 	cycle, err := r.store.SettleCycle(ctx, yesterday, "NGN")
 	if err != nil {

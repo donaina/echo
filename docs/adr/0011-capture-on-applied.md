@@ -1,6 +1,6 @@
 # 0011. Capture an outbound transfer's hold only when the rail applies it
 
-Status: Accepted (in progress: the wallet can commit a hold; the saga does not use it yet)
+Status: Accepted
 Date: 2026-12-22
 Deciders: Ayoola
 

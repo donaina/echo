@@ -273,13 +273,20 @@ Saga states reported by `GET /transfers/{id}` today:
 |---|---|---|
 | `received` | Saga created; validation passed | no |
 | `reserved` | Funds held at source | no |
-| `debited` | Hold captured; the remote outcome is not yet known | no |
-| `completed` | The destination applied the credit | yes |
+| `sending` | The transfer is being sent; the hold no longer expires | no |
+| `resolving` | The destination said unknown; the funds stay held | no |
+| `applied` | The destination was paid; the debit is being written | no |
+| `releasing` | The transfer was refused; the hold is being released | no |
+| `completed` | The destination was paid and the source debited | yes |
 | `failed` | Nothing moved, or the debit was reversed | yes |
-| `resolving` | The destination said unknown; parked, never compensated | no |
+| `debited`, `compensating` | Only transfers begun before ADR 0011, which debited first | no |
 
-`resolving` is never collapsed into `failed`: a replay of a rejection would reverse a
-debit that may have been applied remotely. The client-facing names (`sent`, `unknown`,
+The source's `ledger_balance` does not change until the destination has been paid; until
+then only `available_balance` is lower. A `failed` transfer names a `failure_reason`,
+such as `hold_expired`, `account_frozen` or `destination_rejected`.
+
+`resolving` is never collapsed into `failed`: it would release
+money the destination may have paid out. The client-facing names (`sent`, `unknown`,
 `reversed`) arrive with the gateway's mapping in Stage 4.
 
 ### Notifications (`/v1/notifications`)

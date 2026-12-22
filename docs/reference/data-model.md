@@ -67,7 +67,7 @@ Indexes that matter:
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `transfer_sagas` | `id`, `state`, `request` (JSONB), `hold_id`, `attempts`, `next_attempt_at`, `remote_ref` | State machine in S3 |
+| `transfer_sagas` | `id`, `state`, `request` (JSONB), `hold_id`, `capture_tx_id`, `value_date`, `attempts`, `next_attempt_at`, `remote_ref` | State machine in S3; not `completed` without a `capture_tx_id` |
 | `name_enquiries` | `transfer_id`, `enquiry_ref` | The switch's reference for an outbound transfer's name enquiry; no account holder name |
 | `saga_steps` | `saga_id`, `step`, `started_at`, `finished_at`, `outcome`, `detail` | Append-only history; the audit trail of a saga |
 | `inbox` | `(consumer_name, event_id)` primary key | Consumer idempotency |

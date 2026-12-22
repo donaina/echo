@@ -197,8 +197,8 @@ func TestSagaUnknownStaysResolving(t *testing.T) {
 	if got.State != transfer.StateResolving {
 		t.Fatalf("state = %s, want resolving (never failed, never reversed)", got.State)
 	}
-	if b := f.wallet.balanceOf("alice"); b != 750 {
-		t.Fatalf("balance = %d, want the debit to stand while unresolved", b)
+	if b, h := f.wallet.balanceOf("alice"), f.wallet.openHolds("alice"); b != 1_000 || h != 250 {
+		t.Fatalf("balance = %d, held = %d; want nothing debited and 250 held while unresolved", b, h)
 	}
 }
 
@@ -214,7 +214,7 @@ func TestSagaResumesFromADebitedState(t *testing.T) {
 	if err := f.wallet.Hold(ctx, s.ID, "alice", 250, "NGN", "ref-1", time.Minute); err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	txID, err := f.wallet.Capture(ctx, s.ID, "")
+	txID, err := f.wallet.Capture(ctx, s.ID, "", time.Time{})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestSagaCompensatesWhenResuming(t *testing.T) {
 	if err := f.wallet.Hold(ctx, s.ID, "alice", 250, "NGN", "ref-1", time.Minute); err != nil {
 		t.Fatalf("Hold: %v", err)
 	}
-	txID, err := f.wallet.Capture(ctx, s.ID, "")
+	txID, err := f.wallet.Capture(ctx, s.ID, "", time.Time{})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -323,6 +323,9 @@ type fakeWallet struct {
 	// cannot receive (frozen or unknown), which route to suspense.
 	railCredits map[string]string
 	frozen      map[string]bool
+
+	// What Capture and Release answer instead, when set.
+	captureErr, releaseErr error
 }
 
 type fakeHold struct {
@@ -332,6 +335,8 @@ type fakeHold struct {
 	reference string
 	status    string
 	tx        string
+	committed bool
+	valueDate time.Time
 }
 
 type fakeTx struct {
@@ -401,9 +406,45 @@ func (w *fakeWallet) Hold(_ context.Context, holdID, accountID string, amount in
 	return nil
 }
 
-func (w *fakeWallet) Capture(_ context.Context, holdID, _ string) (string, error) {
+// Commit follows the wallet's rules: an open hold stops expiring, a repeat is
+// the first answer, and a frozen account refuses only the first.
+func (w *fakeWallet) Commit(_ context.Context, holdID string) (bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	h, ok := w.holds[holdID]
+	switch {
+	case !ok:
+		return false, &transfer.Rejection{Code: "conflict"}
+	case h.status == "captured":
+		return true, nil
+	case h.status != "open":
+		return false, &transfer.Rejection{Code: "conflict"}
+	case h.committed:
+		return false, nil
+	case w.frozen[h.account]:
+		return false, &transfer.Rejection{Code: "account_frozen"}
+	}
+	h.committed = true
+	return false, nil
+}
+
+// expireHolds is the sweeper, with every deadline passed.
+func (w *fakeWallet) expireHolds() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, h := range w.holds {
+		if h.status == "open" && !h.committed {
+			h.status = "expired"
+		}
+	}
+}
+
+func (w *fakeWallet) Capture(_ context.Context, holdID, _ string, valueDate time.Time) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.captureErr != nil {
+		return "", w.captureErr
+	}
 	h, ok := w.holds[holdID]
 	if !ok {
 		return "", &transfer.Rejection{Code: "conflict"}
@@ -414,6 +455,10 @@ func (w *fakeWallet) Capture(_ context.Context, holdID, _ string) (string, error
 	if h.status != "open" {
 		return "", &transfer.Rejection{Code: "conflict"}
 	}
+	if w.frozen[h.account] && !h.committed {
+		return "", &transfer.Rejection{Code: "account_frozen"}
+	}
+	h.valueDate = valueDate
 	h.status = "captured"
 	h.tx = "tx-" + holdID
 	w.balances[h.account] -= h.amount
@@ -424,6 +469,9 @@ func (w *fakeWallet) Capture(_ context.Context, holdID, _ string) (string, error
 func (w *fakeWallet) Release(_ context.Context, holdID string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.releaseErr != nil {
+		return w.releaseErr
+	}
 	h, ok := w.holds[holdID]
 	if !ok {
 		return &transfer.Rejection{Code: "conflict"}

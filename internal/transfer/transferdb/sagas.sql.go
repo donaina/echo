@@ -23,7 +23,7 @@ SET state = $3,
     updated_at = now(),
     state_entered_at = now()
 WHERE id = $1 AND state = $2
-RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at
+RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at, value_date
 `
 
 type AdvanceSagaParams struct {
@@ -62,6 +62,7 @@ func (q *Queries) AdvanceSaga(ctx context.Context, arg AdvanceSagaParams) (Trans
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StateEnteredAt,
+		&i.ValueDate,
 	)
 	return i, err
 }
@@ -78,7 +79,7 @@ UPDATE transfer_sagas s
 SET next_attempt_at = now() + $2::interval, updated_at = now()
 FROM due
 WHERE s.id = due.id
-RETURNING s.id, s.tenant_id, s.state, s.request, s.created_by, s.correlation_id, s.hold_id, s.capture_tx_id, s.attempts, s.next_attempt_at, s.last_error, s.remote_ref, s.failure_reason, s.created_at, s.updated_at, s.state_entered_at
+RETURNING s.id, s.tenant_id, s.state, s.request, s.created_by, s.correlation_id, s.hold_id, s.capture_tx_id, s.attempts, s.next_attempt_at, s.last_error, s.remote_ref, s.failure_reason, s.created_at, s.updated_at, s.state_entered_at, s.value_date
 `
 
 type ClaimDueSagasParams struct {
@@ -112,6 +113,7 @@ func (q *Queries) ClaimDueSagas(ctx context.Context, arg ClaimDueSagasParams) ([
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.StateEnteredAt,
+			&i.ValueDate,
 		); err != nil {
 			return nil, err
 		}
@@ -128,7 +130,7 @@ INSERT INTO transfer_sagas (
     id, tenant_id, state, request, created_by, correlation_id, hold_id, attempts, next_attempt_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at
+RETURNING id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at, value_date
 `
 
 type CreateSagaParams struct {
@@ -171,12 +173,13 @@ func (q *Queries) CreateSaga(ctx context.Context, arg CreateSagaParams) (Transfe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StateEnteredAt,
+		&i.ValueDate,
 	)
 	return i, err
 }
 
 const getSaga = `-- name: GetSaga :one
-SELECT id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at FROM transfer_sagas WHERE id = $1
+SELECT id, tenant_id, state, request, created_by, correlation_id, hold_id, capture_tx_id, attempts, next_attempt_at, last_error, remote_ref, failure_reason, created_at, updated_at, state_entered_at, value_date FROM transfer_sagas WHERE id = $1
 `
 
 func (q *Queries) GetSaga(ctx context.Context, id string) (TransferSaga, error) {
@@ -199,6 +202,7 @@ func (q *Queries) GetSaga(ctx context.Context, id string) (TransferSaga, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.StateEnteredAt,
+		&i.ValueDate,
 	)
 	return i, err
 }
@@ -229,6 +233,39 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 		arg.Headers,
 	)
 	return err
+}
+
+const markSagaApplied = `-- name: MarkSagaApplied :execrows
+UPDATE transfer_sagas
+SET state = 'applied',
+    remote_ref = $1::text,
+    value_date = $2::date,
+    last_error = NULL,
+    attempts = 0,
+    next_attempt_at = now(),
+    updated_at = now(),
+    state_entered_at = now()
+WHERE id = $3 AND state = $4
+`
+
+type MarkSagaAppliedParams struct {
+	RemoteRef string
+	ValueDate pgtype.Date
+	ID        string
+	FromState string
+}
+
+func (q *Queries) MarkSagaApplied(ctx context.Context, arg MarkSagaAppliedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSagaApplied,
+		arg.RemoteRef,
+		arg.ValueDate,
+		arg.ID,
+		arg.FromState,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const retrySaga = `-- name: RetrySaga :execrows

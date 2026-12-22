@@ -52,21 +52,22 @@ so this stage is mostly integration rather than invention.
   an inbound for a session the platform was never told about is refused rather than
   invented, so a misconfigured switch is visible. Outbound outside the session is
   refused before the hold is taken. A session that closes between the hold and the
-  send still fails the saga, and the debit is reversed.
+  send still fails the saga, and the hold is released.
 - **The outbound path is an ordinary customer transfer.** Name enquiry happens
   before the hold is taken; a failed enquiry, a timeout included, rejects without
   touching money. The switch's enquiry reference is kept in `name_enquiries` and
   named by the send, which does not ask again; the account holder's name is not
   kept; the
   switch's duplicate code (`94`) is probable-duplicate and goes to enquiry, never
-  to failure. Capture pays the **rail settlement account**, not the core's, because
+  to failure. The hold is captured only on `Applied` (ADR 0011), on the business date
+  of the session the instruction went out in. Capture pays the **rail settlement account**, not the core's, because
   the counterparty that received the money is the switch.
 - **An outbound instruction is recorded before it is sent, and sent at most once.** The
   row is written as `unknown`; a step that runs again finds it and asks the switch,
   naming the session it went out in. A closed session or a failed name enquiry can
   reject a transfer only while no such row exists. If the worker died around the send
-  and the switch cannot say, the saga waits in `resolving`: it neither refunds nor
-  sends again.
+  and the switch cannot say, the saga waits in `resolving`: it keeps the hold,
+  neither releasing it nor sending again.
 - **Inbound is deduped on the rail's identity** `(session, direction, instruction)`
   in `rail_instructions`, and the wallet credit is idempotent on the instruction
   id. A duplicate delivery answers the same success and credits nothing. The
