@@ -8,7 +8,7 @@ import (
 )
 
 // MockStatement stands in for a core in the local stack and in tests. It
-// reports what the platform posted, minus any reference it was told to drop
+// reports what the core booked, minus any reference it was told to drop
 // and plus any booking it was told to invent — which is how a game day
 // creates a real break without a real core.
 type MockStatement struct {
@@ -48,6 +48,9 @@ func (m *MockStatement) Day(ctx context.Context, day time.Time, currency string)
 	defer m.mu.Unlock()
 	out := make([]CoreEntry, 0, len(payments)+len(m.invented))
 	for _, p := range payments {
+		if p.Status != "posted" && p.Status != "resolved-posted" {
+			continue
+		}
 		dropped := false
 		for _, pattern := range m.dropped {
 			if pattern != "" && strings.Contains(p.ReferenceNumber, pattern) {

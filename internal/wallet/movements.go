@@ -130,7 +130,7 @@ func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType
 		if err := postWith(ctx, q, tx); err != nil {
 			return err
 		}
-		if err := enqueuePosting(ctx, q, tx, walletAcc, int64(amount)); err != nil {
+		if err := enqueuePosting(ctx, q, tx, walletAcc, int64(amount), ""); err != nil {
 			return err
 		}
 		for _, f := range within {
@@ -196,7 +196,7 @@ func (s *Store) Withdraw(ctx context.Context, actor Actor, walletID string, amou
 		if err := postWith(ctx, q, tx); err != nil {
 			return err
 		}
-		if err := enqueuePosting(ctx, q, tx, source, int64(amount)); err != nil {
+		if err := enqueuePosting(ctx, q, tx, source, int64(amount), ""); err != nil {
 			return err
 		}
 		out = tx

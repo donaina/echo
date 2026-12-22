@@ -185,6 +185,9 @@ func (s *Store) Reverse(ctx context.Context, actor Actor, originalID, correlatio
 		if err := postWith(ctx, q, reversal); err != nil {
 			return err
 		}
+		if err := enqueueReversal(ctx, q, reversal, originalID); err != nil {
+			return err
+		}
 		n, err := q.MarkTransactionReversed(ctx, originalID)
 		if err != nil {
 			return err

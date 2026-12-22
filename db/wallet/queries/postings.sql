@@ -1,9 +1,10 @@
 -- name: CreatePosting :one
 INSERT INTO postings (
     id, transaction_id, tenant_id, operation_type, account_id, core_account_ref,
-    amount_minor, currency, value_date, reference_number, status, next_attempt_at, last_error
+    amount_minor, currency, value_date, reference_number, status, next_attempt_at, last_error,
+    reverses_reference
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-          now() + sqlc.arg(delay_seconds)::bigint * interval '1 second', $12)
+          now() + sqlc.arg(delay_seconds)::bigint * interval '1 second', $12, sqlc.arg(reverses_reference))
 RETURNING *;
 
 -- name: GetAccountMapping :one
@@ -75,6 +76,9 @@ UPDATE accounts SET status = $2, updated_at = now(), version = version + 1 WHERE
 SELECT * FROM postings
 WHERE value_date BETWEEN sqlc.arg(from_date) AND sqlc.arg(to_date) AND currency = sqlc.arg(currency)
 ORDER BY created_at, id;
+
+-- name: PostingByTransaction :one
+SELECT * FROM postings WHERE transaction_id = $1;
 
 -- name: PostingByReference :one
 SELECT * FROM postings WHERE reference_number = $1;

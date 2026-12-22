@@ -51,6 +51,9 @@ type Operation struct {
 	ReferenceNumber string `json:"reference_number"`
 	Narration       string `json:"narration"`
 	Entries         []Leg  `json:"entries"`
+
+	// ReversesReference is the reference of the operation a reversal undoes.
+	ReversesReference string `json:"reverses_reference,omitempty"`
 }
 
 // Result is the core's answer.

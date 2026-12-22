@@ -45,9 +45,18 @@ reconciliation makes it trustworthy.
   business-operation endpoint in `reference/api.md`. A Fineract or local-CBA
   deployment wraps that endpoint; their request shapes differ, and the mapping
   belongs with the operator's chart of accounts, not here.
-- **Only funding and withdrawal post.** Money that stays inside the platform —
-  an internal transfer, a hold, a capture between its own accounts — is the
-  platform's own business. `fund-wallet` and `withdraw-wallet` reach the core.
+- **Money that enters or leaves the platform posts.** Funding, withdrawal, an
+  inbound rail credit, and the capture of an outbound transfer, which is a
+  `withdraw-wallet`. Money that stays inside — an internal transfer, a hold — is
+  the platform's own business.
+- **A reversal posts when its original did.** It names the original in
+  `reverses_reference`, waits until the core has answered for it, and is
+  `canceled` if the core refused it, because there is then nothing to undo.
+- **A posting carries the day it was booked.** A transfer the switch applied on an
+  earlier day keeps that day as its value date in the ledger, which is what rail
+  settlement counts. The core is given the booking day, because it may have closed
+  the earlier one and a refusal freezes the customer's account, and because the
+  earlier day has already been reconciled.
 - **An account without a core mapping blocks its postings, visibly.** The
   operation still books in the platform ledger; its posting sits in `blocked`
   with the reason, and the worker re-checks the mapping on each slow retry. The
@@ -60,9 +69,9 @@ reconciliation makes it trustworthy.
   `rejected` or `resolved-rejected` posting is a `posting-rejected` break, critical,
   in every run whatever its amount, so the intraday run raises it within the hour.
   A posting still `unknown` on a past business date is an `unknown-stale` break;
-  one unknown today is still being asked about. `pending` and `blocked` postings
-  have not reached the core and open nothing. A run that cannot record a break
-  fails rather than reporting itself clean.
+  one unknown today is still being asked about. `pending`, `blocked` and
+  `canceled` postings have not reached the core and open nothing. A run that cannot
+  record a break fails rather than reporting itself clean.
 - **Reconciliation reads postings, not entries.** Postings are what the platform
   asked the core to book, which is exactly what the statement answers. Reading
   them over the wallet's internal API keeps Article IX intact: recon owns no
@@ -150,7 +159,7 @@ are persisted.
 
 - [ ] `postings` table: `id`, `transaction_id`, `operation_id`, `reference_number`,
       `status` (`pending`/`posted`/`rejected`/`unknown`/`resolved-posted`/
-      `resolved-rejected`), `attempts`, `next_attempt_at`, `core_ref`, `last_error`.
+      `resolved-rejected`, `canceled`), `attempts`, `next_attempt_at`, `core_ref`, `last_error`.
 - [ ] Created in the same transaction as the ledger entry, so a posted transaction
       always has a posting row.
 - [ ] A worker posts due rows with backoff; `Unknown` is retried through `Enquire`

@@ -185,8 +185,9 @@ write requires an `Idempotency-Key`.
 | POST | `/holds/{id}/release` | service | by hold state | Return a reservation |
 | POST | `/transactions/{id}/reverse` | service | by unique reversal | Compensate a capture |
 
-**Core posting (Stage 7).** Funding and withdrawal create a posting row in the same
-transaction as their entries; internal transfers do not post. A posting is retried
+**Core posting (Stage 7).** Funding, withdrawal, an inbound rail credit and the capture
+of an outbound transfer each create a posting row in the same transaction as their
+entries; internal transfers do not post. A reversal posts when its original did. A posting is retried
 until the core answers, enquired about when it does not, and its account frozen when
 the core refuses. An account with no core reference gets a `blocked` posting rather
 than a guessed one.
@@ -427,6 +428,11 @@ Response:
 `status` is `posted`, `rejected` or `unknown`. A `rejected` response carries a
 `code` and a `detail`. An `unknown` response must be followed by an enquiry on
 `reference_number`; the core must never apply the same `idempotency_key` twice.
+
+An outbound transfer is a `withdraw-wallet`. A `reversal` also carries
+`reverses_reference`, the `reference_number` of the operation it undoes, and that
+operation's `entries` with each direction swapped. It is sent only after the core has
+booked the original. `value_date` is the day the platform booked the operation.
 
 ## The rail contract (payments → NIP)
 
