@@ -225,18 +225,21 @@ Written as an ADR at S9, but the working version lives here from S4.
 | Enumeration | Cursor pagination, no public account list, uniform `404` for not-yours | Timing side channels, low value |
 | SSRF via webhooks | Resolve-and-pin, block private ranges, no redirects | — |
 | Event injection | Consumers validate `schema_ref`; unknown version is an error | — |
-| Dependency compromise | Pinned versions, checksum database; `govulncheck` and SBOM are not built yet (see Supply chain) | A known vulnerability nobody has scanned for |
+| Dependency compromise | Pinned versions, checksum database; `govulncheck` in CI; no SBOM yet (see Supply chain) | Zero-day, accepted |
 | Log or trace leak | No PII or secrets in either; structured fields only | Developer error, reviewed |
 
 ---
 
 ## Supply chain
 
-**As built.** Only the first and last lines below are in place: versions are pinned and
-CI runs `go mod verify`, and a new dependency is explained in its pull request. There is
-no `govulncheck` job, SBOM, image scan, secret scan, scheduled base-image rebuild or
-signed provenance. ADR 0010 lists `govulncheck` and the SBOM as mitigations; until they
-exist, that row is a residual risk, not a control. They are owed before the pilot.
+**As built.** Versions are pinned and CI runs `go mod verify`; `make vuln` runs
+`govulncheck` on every change and weekly; a new dependency is explained in its pull
+request. There is no SBOM, image scan, secret scan, scheduled base-image rebuild or
+signed provenance. ADR 0010 lists the SBOM as a mitigation; it does not exist yet. These
+are owed before the pilot.
+
+A finding in the standard library is fixed by raising the `go` line in `go.mod` and the
+`golang` tag in the `Dockerfile` together; a test fails when they differ.
 
 - **Pinned dependencies**, `go.sum` verified, module proxy checksum database enforced.
 - **SBOM** generated per build and stored with the image.

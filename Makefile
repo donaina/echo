@@ -16,7 +16,7 @@ RUN_DIR     := .run
 
 .PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
         fuzz loadtest loadtest-up chaos test-e2e verify images images-up images-down \
-        helm-lint k8s-secrets generate generate-check infra migrate up down reset \
+        vuln helm-lint k8s-secrets generate generate-check infra migrate up down reset \
         logs clean keys seed-operator
 
 all: build
@@ -40,6 +40,12 @@ fmt-check:
 lint:
 	$(GO) vet ./...
 	$(GO) tool staticcheck ./...
+
+## Known vulnerabilities this code can reach. Needs the network, for the
+## vulnerability database, so it is not part of verify.
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+vuln:
+	$(GO) run $(GOVULNCHECK) ./...
 
 ## Unit and property tests. No Docker, no network.
 test:

@@ -4,7 +4,9 @@
 # CA bundle beyond the one distroless ships. The binary is static, so nothing
 # else is needed at runtime.
 
-FROM golang:1.26 AS build
+# The exact patch go.mod declares: a floating tag builds with whatever an old
+# cache holds.
+FROM golang:1.26.12 AS build
 ARG SERVICE
 ARG VERSION=dev
 
