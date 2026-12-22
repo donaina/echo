@@ -57,7 +57,7 @@ What this makes easy, what it makes hard, and what we will have to live with.
 | [0008](0008-verified-checkpoints-not-stored-balances.md) | Balances are derived; checkpoints are a verified cache | Accepted |
 | [0009](0009-row-locks-not-serializable.md) | Row locks, not serializable, for money movements | Accepted |
 | [0010](0010-threat-model.md) | Threat model for the pilot | Accepted |
-| [0011](0011-capture-on-applied.md) | An outbound transfer's hold is captured only when the rail applies it | Accepted, in progress |
+| [0011](0011-capture-on-applied.md) | An outbound transfer's hold is captured only when the rail applies it | Accepted |
 
 ## When to write one
 

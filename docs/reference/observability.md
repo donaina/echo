@@ -61,7 +61,7 @@ Names follow `echo_<subsystem>_<name>_<unit>`.
 | `echo_outbox_published_total` | counter | `service`, `event_type` | Publish rate |
 | `echo_nats_consumer_lag` | gauge | `stream`, `consumer` | The consumer's health |
 | `echo_transfer_sagas_by_state` | gauge | `state` | The saga population; zero once a state empties |
-| `echo_transfer_saga_oldest_seconds` | gauge | `state` | One transfer stuck among many that move; `SagaStuck` and `SagaUnresolved` read it |
+| `echo_transfer_saga_oldest_seconds` | gauge | `state` | One transfer stuck among many that move; `SagaStuck`, `SagaUnresolved` and `SagaUncaptured` read it |
 | `echo_transfer_saga_stuck_total` | counter | `state` | A saga in one state too long |
 | `echo_posting_attempts_total` | counter | `core`, `outcome` | Core integration health |
 | `echo_rail_attempts_total` | counter | `rail`, `outcome` | Rail integration health |
@@ -246,8 +246,9 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `WebhookDeadLetter` | any delivery reaches dead letter | warning |
 | `HoldLeak` | `echo_holds_expired_total` rising faster than expected | warning |
 
-**As built.** `deploy/alerts/payments.yml` has seven: `LedgerIntegrityBreak`,
-`BalanceDerivationSlow`, `OutboxLagging`, `SagaStuck` and `SagaUnresolved` (both on
+**As built.** `deploy/alerts/payments.yml` has eight: `LedgerIntegrityBreak`,
+`BalanceDerivationSlow`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
+`SagaUncaptured` (all three on
 `echo_transfer_saga_oldest_seconds`), `WebhookDeadLetters` and
 `NotificationDeadLetters`. The others above, and the burn-rate alerts below, are not
 built. `CoreRejected` could be written today, since its metric exists; the rest need a

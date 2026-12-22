@@ -17,13 +17,19 @@ import (
 
 // The states a saga moves through. Only completed and failed are terminal.
 const (
-	StateReceived     = "received"
-	StateReserved     = "reserved"
+	StateReceived  = "received"  // accepted; nothing held
+	StateReserved  = "reserved"  // held; nothing can have been sent
+	StateSending   = "sending"   // the hold is committed; it may have been sent
+	StateResolving = "resolving" // it may have been applied; ask, never guess
+	StateApplied   = "applied"   // the destination was paid; the capture is owed
+	StateReleasing = "releasing" // it will not be applied; the release is owed
+	StateCompleted = "completed"
+	StateFailed    = "failed"
+
+	// Only sagas that captured before they were sent (ADR 0011) are in these.
+	// Such a saga has a CaptureTxID, and finishes the way it started.
 	StateDebited      = "debited"
-	StateCompleted    = "completed"
-	StateFailed       = "failed"
 	StateCompensating = "compensating"
-	StateResolving    = "resolving"
 )
 
 // Request is the original instruction, stored so a resume never depends on
@@ -51,6 +57,7 @@ type Saga struct {
 	LastError     *string
 	RemoteRef     *string
 	FailureReason *string
+	ValueDate     time.Time // the business date it was applied on; zero until then
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -91,6 +98,10 @@ type CreditResult struct {
 	RemoteRef string
 	Code      string
 	Detail    string
+
+	// ValueDate is the business date an applied transfer settles on. Zero
+	// means the day the answer arrived.
+	ValueDate time.Time
 }
 
 // ErrNotSent marks a Credit error from before anything could reach the
@@ -119,7 +130,10 @@ type Screener interface {
 // idempotent, which is what makes a retry safe.
 type Wallet interface {
 	Hold(ctx context.Context, holdID, accountID string, amount int64, currency, reference string, ttl time.Duration) error
-	Capture(ctx context.Context, holdID, destination string) (transactionID string, err error)
+	// Commit stops a hold expiring. A *Rejection means the transfer must not
+	// be sent; captured means the hold was captured already.
+	Commit(ctx context.Context, holdID string) (captured bool, err error)
+	Capture(ctx context.Context, holdID, destination string, valueDate time.Time) (transactionID string, err error)
 	Release(ctx context.Context, holdID string) error
 	Reverse(ctx context.Context, transactionID, reason string) error
 }
@@ -244,9 +258,13 @@ func (o *Orchestrator) step(ctx context.Context, s Saga) {
 	case StateReceived:
 		o.reserve(ctx, log, s)
 	case StateReserved:
-		o.debit(ctx, log, s)
-	case StateDebited:
+		o.commit(ctx, log, s)
+	case StateSending, StateDebited:
 		o.credit(ctx, log, s)
+	case StateApplied:
+		o.capture(ctx, log, s)
+	case StateReleasing:
+		o.release(ctx, log, s)
 	case StateCompensating:
 		o.compensate(ctx, log, s)
 	case StateResolving:
@@ -278,14 +296,30 @@ func (o *Orchestrator) reserve(ctx context.Context, log *slog.Logger, s Saga) {
 	o.advance(ctx, log, s, StateReceived, StateReserved, nil, nil)
 }
 
-func (o *Orchestrator) debit(ctx context.Context, log *slog.Logger, s Saga) {
-	txID, err := o.wallet.Capture(ctx, s.ID, o.CaptureTo)
+// commit makes the hold permanent, which is what allows the transfer to be
+// sent. A refusal is final and safe: nothing is sent from reserved.
+func (o *Orchestrator) commit(ctx context.Context, log *slog.Logger, s Saga) {
+	captured, err := o.wallet.Commit(ctx, s.ID)
 	if err != nil {
 		if rej, ok := asRejection(err); ok {
-			_ = o.wallet.Release(ctx, s.ID)
-			o.fail(ctx, log, s, StateReserved, rej.Code)
+			reason := rej.Code
+			if reason == "conflict" {
+				reason = "hold_expired"
+			}
+			o.giveBack(ctx, log, s, reason)
 			return
 		}
+		o.retry(ctx, log, s, err)
+		return
+	}
+	if !captured {
+		o.advance(ctx, log, s, StateReserved, StateSending, nil, nil)
+		return
+	}
+	// A worker from before ADR 0011 captured this hold and died before it
+	// said so. Capturing again returns its transaction; finish its way.
+	txID, err := o.wallet.Capture(ctx, s.ID, o.CaptureTo, time.Time{})
+	if err != nil {
 		o.retry(ctx, log, s, err)
 		return
 	}
@@ -301,17 +335,77 @@ func (o *Orchestrator) credit(ctx context.Context, log *slog.Logger, s Saga) {
 	if err != nil {
 		// A transport error is Unknown, never Rejected (Article VII).
 		log.WarnContext(ctx, "destination outcome unknown", "err", err)
-		o.advance(ctx, log, s, StateDebited, StateResolving, nil, nil)
+		o.advance(ctx, log, s, s.State, StateResolving, nil, nil)
 		return
 	}
 	switch result.Status {
 	case Applied:
-		o.complete(ctx, log, s, StateDebited, result.RemoteRef)
+		o.applied(ctx, log, s, result)
 	case Rejected:
-		o.advance(ctx, log, s, StateDebited, StateCompensating, nil, nil)
+		o.giveBack(ctx, log, s, "destination_rejected")
 	default:
-		o.advance(ctx, log, s, StateDebited, StateResolving, nil, nil)
+		o.advance(ctx, log, s, s.State, StateResolving, nil, nil)
 	}
+}
+
+// applied records that the destination was paid. The capture is its own step,
+// so nothing that happens to it can lose the answer.
+func (o *Orchestrator) applied(ctx context.Context, log *slog.Logger, s Saga, result CreditResult) {
+	if s.CaptureTxID != nil {
+		o.complete(ctx, log, s, result.RemoteRef, *s.CaptureTxID)
+		return
+	}
+	valueDate := result.ValueDate
+	if valueDate.IsZero() {
+		valueDate = time.Now().UTC()
+	}
+	if err := o.store.MarkApplied(ctx, s.ID, s.State, result.RemoteRef, valueDate); err != nil {
+		o.recordFailure(ctx, log, "applied", err)
+	}
+}
+
+// giveBack records that the transfer will not be applied, before the money is
+// returned. Were it returned first, a worker that died in between would send
+// a transfer nothing is held for.
+func (o *Orchestrator) giveBack(ctx context.Context, log *slog.Logger, s Saga, reason string) {
+	to := StateReleasing
+	if s.CaptureTxID != nil {
+		to = StateCompensating
+	}
+	if _, err := o.store.Advance(ctx, s.ID, s.State, to, nil, nil, &reason); err != nil {
+		o.recordFailure(ctx, log, "give back", err)
+	}
+}
+
+// capture debits the source for a transfer the destination applied. The money
+// has left, so there is no path but success: even a refusal is retried, and
+// SagaUncaptured is what tells someone.
+func (o *Orchestrator) capture(ctx context.Context, log *slog.Logger, s Saga) {
+	txID, err := o.wallet.Capture(ctx, s.ID, o.CaptureTo, s.ValueDate)
+	if err != nil {
+		log.ErrorContext(ctx, "applied transfer is not debited", "err", err)
+		o.retry(ctx, log, s, err)
+		return
+	}
+	var remoteRef string
+	if s.RemoteRef != nil {
+		remoteRef = *s.RemoteRef
+	}
+	o.complete(ctx, log, s, remoteRef, txID)
+}
+
+// release returns the reservation of a transfer that will not be applied. It
+// is retried until it succeeds: a committed hold does not expire.
+func (o *Orchestrator) release(ctx context.Context, log *slog.Logger, s Saga) {
+	if err := o.wallet.Release(ctx, s.ID); err != nil {
+		o.retry(ctx, log, s, err)
+		return
+	}
+	reason := "destination_rejected"
+	if s.FailureReason != nil {
+		reason = *s.FailureReason
+	}
+	o.fail(ctx, log, s, StateReleasing, reason)
 }
 
 func creditRequest(s Saga) CreditRequest {
@@ -324,6 +418,7 @@ func creditRequest(s Saga) CreditRequest {
 	}
 }
 
+// compensate reverses the debit of a saga that captured first.
 func (o *Orchestrator) compensate(ctx context.Context, log *slog.Logger, s Saga) {
 	if s.CaptureTxID == nil {
 		o.fail(ctx, log, s, StateCompensating, "no capture transaction to reverse")
@@ -350,16 +445,16 @@ func (o *Orchestrator) resolve(ctx context.Context, log *slog.Logger, s Saga) {
 	}
 	switch result.Status {
 	case Applied:
-		o.complete(ctx, log, s, StateResolving, result.RemoteRef)
+		o.applied(ctx, log, s, result)
 	case Rejected:
-		o.advance(ctx, log, s, StateResolving, StateCompensating, nil, nil)
+		o.giveBack(ctx, log, s, "destination_rejected")
 	default:
-		// Still unknown. Parked, not guessed; an operator resolves it in S9.
+		// Still unknown. The hold stays: parked, not guessed.
 		o.retry(ctx, log, s, errors.New("destination still says unknown"))
 	}
 }
 
-func (o *Orchestrator) complete(ctx context.Context, log *slog.Logger, s Saga, from, remoteRef string) {
+func (o *Orchestrator) complete(ctx context.Context, log *slog.Logger, s Saga, remoteRef, captureTxID string) {
 	event := Event{
 		Type: "transfer.completed",
 		Data: map[string]any{
@@ -373,8 +468,8 @@ func (o *Orchestrator) complete(ctx context.Context, log *slog.Logger, s Saga, f
 			"remote_ref":   remoteRef,
 		},
 	}
-	if _, err := o.store.AdvanceWithEvent(ctx, s.ID, from, StateCompleted,
-		&remoteRef, nil, nil, event); err != nil {
+	if _, err := o.store.AdvanceWithEvent(ctx, s.ID, s.State, StateCompleted,
+		&remoteRef, &captureTxID, nil, event); err != nil {
 		o.recordFailure(ctx, log, "complete", err)
 		return
 	}

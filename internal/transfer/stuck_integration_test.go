@@ -101,7 +101,7 @@ func TestResolvingWithoutAnInstructionWaitsForAnOperator(t *testing.T) {
 	s := r.create(t, "alice", 2_000)
 	for range 10 {
 		got, _ := r.store.Get(context.Background(), s.ID)
-		if got.State == transfer.StateDebited {
+		if got.State == transfer.StateSending {
 			break
 		}
 		if _, err := r.orch.RunOnce(context.Background()); err != nil {
@@ -109,7 +109,7 @@ func TestResolvingWithoutAnInstructionWaitsForAnOperator(t *testing.T) {
 		}
 	}
 	if _, err := r.pool.Exec(context.Background(),
-		`UPDATE transfer_sagas SET state = 'resolving' WHERE id = $1 AND state = 'debited'`, s.ID); err != nil {
+		`UPDATE transfer_sagas SET state = 'resolving' WHERE id = $1 AND state = 'sending'`, s.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -117,8 +117,8 @@ func TestResolvingWithoutAnInstructionWaitsForAnOperator(t *testing.T) {
 	if got.State != transfer.StateResolving || r.sim.transfers != 0 {
 		t.Fatalf("state = %s, sends = %d; want resolving and none", got.State, r.sim.transfers)
 	}
-	if b := r.wallet.balanceOf("alice"); b != 8_000 {
-		t.Fatalf("alice = %d, want the debit to stand", b)
+	if h := r.wallet.openHolds("alice"); h != 2_000 {
+		t.Fatalf("held = %d, want the hold to stand", h)
 	}
 	var lastErr string
 	if err := r.pool.QueryRow(context.Background(),

@@ -146,7 +146,7 @@ func (d *RailDestination) Enquiry(ctx context.Context, reference string) (Credit
 func (d *RailDestination) ask(ctx context.Context, ins RailInstruction) (CreditResult, error) {
 	switch ins.Status {
 	case "applied":
-		return CreditResult{Status: Applied, RemoteRef: ins.deref(ins.RailRef)}, nil
+		return d.applied(ctx, ins, ins.deref(ins.RailRef))
 	case "rejected":
 		return CreditResult{Status: Rejected, Code: ins.deref(ins.Code), Detail: ins.deref(ins.Detail)}, nil
 	}
@@ -167,12 +167,22 @@ func (d *RailDestination) settle(ctx context.Context, ins RailInstruction, resul
 	}
 	switch status {
 	case Applied:
-		return CreditResult{Status: Applied, RemoteRef: result.RailRef}, nil
+		return d.applied(ctx, ins, result.RailRef)
 	case Rejected:
 		return CreditResult{Status: Rejected, Code: result.Code, Detail: result.Detail}, nil
 	default:
 		return CreditResult{Status: Unknown, Detail: result.Detail}, nil
 	}
+}
+
+// applied is the switch's yes, with the business date of the session the
+// instruction went out in: the day the switch settles it.
+func (d *RailDestination) applied(ctx context.Context, ins RailInstruction, ref string) (CreditResult, error) {
+	session, err := d.store.Session(ctx, ins.SessionID)
+	if err != nil {
+		return CreditResult{}, err
+	}
+	return CreditResult{Status: Applied, RemoteRef: ref, ValueDate: session.BusinessDate}, nil
 }
 
 // mapStatus applies the code table. The switch's code decides, not the

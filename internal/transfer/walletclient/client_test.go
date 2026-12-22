@@ -19,6 +19,7 @@ import (
 
 func TestClientMapsWalletResponses(t *testing.T) {
 	var assertion string
+	var captureBody map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assertion = r.Header.Get(caller.Header)
 		w.Header().Set("Content-Type", "application/json")
@@ -35,7 +36,17 @@ func TestClientMapsWalletResponses(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"` + body.HoldID + `"}`))
+		case "/holds/h/commit":
+			_, _ = w.Write([]byte(`{"id":"h","status":"open"}`))
+		case "/holds/done/commit":
+			_, _ = w.Write([]byte(`{"id":"done","status":"captured"}`))
+		case "/holds/lapsed/commit":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code":"conflict","detail":"hold is expired, not open"}`))
+		case "/holds/oldwallet/commit":
+			http.NotFound(w, r)
 		case "/holds/h/capture":
+			_ = json.NewDecoder(r.Body).Decode(&captureBody)
 			_, _ = w.Write([]byte(`{"hold":{"id":"h"},"transaction":{"transaction_id":"tx-1"}}`))
 		case "/transactions/tx-1/reverse":
 			w.WriteHeader(http.StatusConflict)
@@ -70,9 +81,27 @@ func TestClientMapsWalletResponses(t *testing.T) {
 	}
 	_ = base64.RawURLEncoding
 
-	tx, err := c.Capture(ctx, "h", "")
+	for id, want := range map[string]bool{"h": false, "done": true} {
+		if captured, err := c.Commit(ctx, id); err != nil || captured != want {
+			t.Fatalf("Commit(%s) = %v, %v; want %v", id, captured, err, want)
+		}
+	}
+	var refused *transfer.Rejection
+	if _, err := c.Commit(ctx, "lapsed"); !stderrors.As(err, &refused) || refused.Code != "conflict" {
+		t.Fatalf("Commit of a lapsed hold = %v, want a conflict rejection", err)
+	}
+	// A wallet that does not know the route has not refused anything: the
+	// saga waits for the right wallet rather than failing the transfer.
+	if _, err := c.Commit(ctx, "oldwallet"); err == nil || stderrors.As(err, new(*transfer.Rejection)) {
+		t.Fatalf("Commit at an old wallet = %v, want a retryable error", err)
+	}
+
+	tx, err := c.Capture(ctx, "h", "rail", time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC))
 	if err != nil || tx != "tx-1" {
 		t.Fatalf("Capture = %q, %v", tx, err)
+	}
+	if captureBody["destination"] != "rail" || captureBody["value_date"] != "2026-12-21" {
+		t.Fatalf("capture sent %v", captureBody)
 	}
 
 	// An already-reversed transaction is success: the wallet's reversal is

@@ -1,10 +1,13 @@
 # Saga stuck
 
 **What this means.** `SagaStuck`: a transfer has sat in `received`,
-`reserved`, `debited` or `compensating` for over 15 minutes and the worker is
-not moving it. `SagaUnresolved`: a transfer has been in `resolving` for over an
-hour — debited, and nobody yet knows whether the destination was paid. Money
-may be held or debited; nothing is lost.
+`reserved`, `sending`, `releasing`, `debited` or `compensating` for over 15
+minutes and the worker is not moving it. `SagaUnresolved`: a transfer has been in `resolving` for over an
+hour — held, and nobody yet knows whether the destination was paid.
+`SagaUncaptured`: a transfer has been in `applied` for two minutes — the
+destination **was** paid and the customer is not yet debited. The hold stands,
+so the customer cannot spend the money, but the ledger is short until the
+capture succeeds.
 
 **How to confirm.** `echo_transfer_saga_oldest_seconds{state=...}` is the age
 of the oldest saga in that state; `echo_transfer_sagas_by_state` is how many
@@ -18,10 +21,11 @@ ORDER BY state_entered_at LIMIT 20;
 
 **What to do.**
 1. Check the transfer service is running and ready.
-2. Check the wallet: a stuck `reserved` is usually the wallet refusing the
-   hold (`insufficient_funds` is normal and moves on; `dependency_unavailable`
-   is not).
-3. A stuck `debited` is the destination. If it answers unknown, those sagas
+2. Check the wallet: a stuck `received`, `reserved`, `applied` or `releasing`
+   is waiting on it, and `last_error` has its answer. `applied` is the urgent
+   one. A `404` with no code on `/commit` is a wallet older than the transfer
+   service: deploy the wallet.
+3. A stuck `sending` or `debited` is the destination. If it answers unknown, those sagas
    belong in `resolving`, and that is correct — do not force them.
 4. Restarting the worker is safe: claims are leases, and every step is
    idempotent.
@@ -36,8 +40,9 @@ ORDER BY state_entered_at LIMIT 20;
    entered `resolving`. Until an operator command exists to act on the
    answer (ADR pending), escalate with what the switch said.
 
-**What not to do.** Do not compensate a saga whose remote outcome is unknown.
-Query it; never reverse on a guess (Article VII).
+**What not to do.** Do not compensate a saga whose remote outcome is unknown,
+and do not release its hold. Query it; never decide on a guess (Article VII).
+Do not release the hold of an `applied` saga: that money has been paid out.
 
 **How to know it is fixed.** The oldest-saga age for the state falls below
 the threshold, and the state gauge drains to `completed`/`failed`.

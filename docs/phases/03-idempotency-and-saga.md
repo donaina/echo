@@ -124,10 +124,17 @@ A transfer whose destination may be remote is a state machine persisted in
 
 ```
 Received               (validated at creation: currency, amount, participants)
-  → Reserved           (hold at source; the only step that needs the source lock)
-  → Debited            (hold captured; source entries written)
-  → Completed          (or → Compensating on a rejection, → Resolving on unknown)
+  → Reserved           (hold at source; nothing can have been sent)
+  → Sending            (hold committed: it no longer expires; it may have been sent)
+      → Applied        (destination paid) → capture the hold  → Completed
+      → Releasing      (refused)          → release the hold  → Failed
+      → Resolving      (unknown)          → enquire → Applied or Releasing
 ```
+
+The hold is captured only once the destination applies the transfer (ADR 0011). Each
+decision is a state saved before it is acted on, so a worker that dies cannot decide
+again. A saga that captured before that change has a `capture_tx_id`; it moves through
+`debited` and `compensating`, and is completed or reversed the way it started.
 
 As built, the idempotency key is bound to what it created: the money transaction writes
 the new transaction's, hold's or saga's id to `idempotency_keys.resource_id`. An
@@ -135,13 +142,11 @@ in-progress key without one therefore proves nothing happened. It is given up af
 `5xx`, or after a minute if its process died, and a slow original that lost its key
 rolls back. A key with a `resource_id` is never run again.
 
-As built, validation happens before the saga exists, and `Debiting` and `Crediting`
-collapse into `debited`: the capture is itself a persisted state, so a worker that
-dies between the capture and the remote call resumes at the credit without a second
-debit.
+As built, validation happens before the saga exists. The database refuses to complete a
+saga that has no `capture_tx_id`, so no worker can finish a transfer without its debit.
 
 - [ ] `transfer_sagas` table: `id`, `state`, `request` (JSONB), `created_by`,
-      `correlation_id`, `hold_id`, `capture_tx_id`, `attempts`, `next_attempt_at`,
+      `correlation_id`, `hold_id`, `capture_tx_id`, `value_date`, `attempts`, `next_attempt_at`,
       `last_error`, `remote_ref`, `failure_reason`, `created_at`, `updated_at`.
       The idempotency key lives in the service's `idempotency_keys` table, so the
       saga does not store a second copy of it.
@@ -187,13 +192,13 @@ const (
 |---|---|---|
 | Validation | Nothing moved | Mark failed. Release the hold if one was taken. |
 | Reserve | Nothing moved | Mark failed. No hold to release. |
-| Capture (debit source) | Nothing moved (atomic) | Mark failed. Release the hold. |
-| Credit — **Rejected** | Source debited | Reverse the debit into a new transaction; release or capture nothing. Mark failed. |
-| Credit — **Applied** | Source debited, destination credited | Mark completed. |
-| Credit — **Unknown** | Source debited, destination **may** be credited | **Do not compensate.** Park in `Resolving`. Poll `Enquiry`. Only a definitive answer moves it. |
+| Commit the hold | Nothing moved, nothing sent | Release the hold. Mark failed. |
+| Credit — **Rejected** | Source held | Release the hold. Mark failed. No entries exist. |
+| Credit — **Applied** | Source held, destination credited | Capture the hold, retrying until it succeeds. Mark completed. |
+| Credit — **Unknown** | Source held, destination **may** be credited | **Do not release.** Park in `Resolving`. Poll `Enquiry`. Only a definitive answer moves it. |
 
 The distinction between `Rejected` and `Unknown` is the whole of Article VII. A
-rejected credit is safely reversed. An unknown credit is never reversed on a guess,
+rejected credit is safely released. An unknown credit is never released on a guess,
 because the guess may be wrong in the direction that pays money out twice.
 
 - [ ] `Resolving` state with exponential backoff on `Enquiry`, bounded by a policy
@@ -260,14 +265,14 @@ the wallet response, derived.
       completes exactly once.
 - [ ] **Concurrent reserves** — 50 goroutines reserve against a balance covering 20;
       exactly 20 holds are `open`.
-- [ ] **Saga: rejected credit** — source debited, credit rejected, debit reversed,
-      final ledger balance equals the opening balance, one `transfer.failed` event.
-- [ ] **Saga: unknown credit** — source debited, credit unknown → parked, no
-      reversal, `available` stays reduced until resolution.
+- [ ] **Saga: rejected credit** — source held, credit rejected, hold released,
+      no entries written, final ledger balance equals the opening balance, one `transfer.failed` event.
+- [ ] **Saga: unknown credit** — source held, credit unknown → parked, no
+      release, `available` stays reduced until resolution.
 - [ ] **Saga: unknown then applied** — the stub returns unknown once, then `Applied`
-      on enquiry; the saga completes, the debit stands, exactly one destination credit.
-- [ ] **Saga: crash mid-flight** — kill the worker between `Debiting` and `Crediting`;
-      on restart the saga resumes without a second debit. (Drive this by asserting the
+      on enquiry; the saga completes with one debit, exactly one destination credit.
+- [ ] **Saga: crash mid-flight** — kill the worker between any two states;
+      on restart the saga resumes with one send and one debit. (Drive this by asserting the
       state machine's resume from every state.)
 - [ ] **Hold expiry** — an expired hold releases and `available` recovers.
 - [ ] **No open holds at the end** — a property test over generated saga runs asserts

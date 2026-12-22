@@ -36,6 +36,18 @@ SET state = $3,
 WHERE id = $1 AND state = $2
 RETURNING *;
 
+-- name: MarkSagaApplied :execrows
+UPDATE transfer_sagas
+SET state = 'applied',
+    remote_ref = sqlc.arg(remote_ref)::text,
+    value_date = sqlc.arg(value_date)::date,
+    last_error = NULL,
+    attempts = 0,
+    next_attempt_at = now(),
+    updated_at = now(),
+    state_entered_at = now()
+WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
+
 -- name: RetrySaga :execrows
 UPDATE transfer_sagas
 SET attempts = attempts + 1,

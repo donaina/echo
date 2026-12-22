@@ -35,7 +35,7 @@ groups:
       # The age of the oldest saga in a state, not the population: one stuck
       # transfer among many that move is still stuck.
       - alert: SagaStuck
-        expr: max by (state) (echo_transfer_saga_oldest_seconds{state=~"received|reserved|debited|compensating"}) > 900
+        expr: max by (state) (echo_transfer_saga_oldest_seconds{state=~"received|reserved|sending|releasing|debited|compensating"}) > 900
         for: 5m
         labels: { severity: high }
         annotations:
@@ -44,14 +44,25 @@ groups:
           runbook: deploy/runbooks/saga-stuck.md
 
       # Resolving waits on the switch's answer, so it is given longer, but it
-      # is never left alone: the money is debited and nobody knows where it is.
+      # is never left alone: the money is held and nobody knows where it is.
       - alert: SagaUnresolved
         expr: max(echo_transfer_saga_oldest_seconds{state="resolving"}) > 3600
         for: 5m
         labels: { severity: high }
         annotations:
           summary: "A transfer's outcome has been unknown for over an hour"
-          description: "The enquiry keeps answering unknown, or there is nothing to ask. Debited, not refunded; an operator must find out."
+          description: "The enquiry keeps answering unknown, or there is nothing to ask. The money is held until an operator finds out."
+          runbook: deploy/runbooks/saga-stuck.md
+
+      # The destination was paid and the customer was not debited. The capture
+      # is retried at least every minute, so two minutes is not a slow call.
+      - alert: SagaUncaptured
+        expr: max(echo_transfer_saga_oldest_seconds{state="applied"}) > 120
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "A transfer was paid out and its debit is not written"
+          description: "The wallet is failing or refusing to capture the hold. The ledger is short until it does."
           runbook: deploy/runbooks/saga-stuck.md
 
       - alert: WebhookDeadLetters

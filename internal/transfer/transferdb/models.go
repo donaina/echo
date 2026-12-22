@@ -116,4 +116,5 @@ type TransferSaga struct {
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
 	StateEnteredAt pgtype.Timestamptz
+	ValueDate      pgtype.Date
 }

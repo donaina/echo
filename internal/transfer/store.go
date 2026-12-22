@@ -130,6 +130,22 @@ func (s *Store) Advance(ctx context.Context, id, from, to string, remoteRef, cap
 	return sagaFromRow(row)
 }
 
+// MarkApplied records that the destination applied the transfer, and the
+// business date it settles on, before the hold is captured.
+func (s *Store) MarkApplied(ctx context.Context, id, from, remoteRef string, valueDate time.Time) error {
+	n, err := s.q.MarkSagaApplied(ctx, transferdb.MarkSagaAppliedParams{
+		ID: id, FromState: from, RemoteRef: remoteRef,
+		ValueDate: pgtype.Date{Time: valueDate, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("transfer: mark applied: %w", err)
+	}
+	if n == 0 {
+		return ErrStale
+	}
+	return nil
+}
+
 // AdvanceWithEvent moves the saga and writes its terminal event in one
 // database transaction (Article VI). The event and the state change are one
 // fact.
@@ -219,6 +235,7 @@ func sagaFromRow(row transferdb.TransferSaga) (Saga, error) {
 		LastError:     row.LastError,
 		RemoteRef:     row.RemoteRef,
 		FailureReason: row.FailureReason,
+		ValueDate:     row.ValueDate.Time,
 		CreatedAt:     row.CreatedAt.Time,
 		UpdatedAt:     row.UpdatedAt.Time,
 	}, nil
