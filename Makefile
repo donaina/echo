@@ -2,6 +2,11 @@
 SHELL := bash
 
 GO      ?= go
+# Which local stack a command acts on: its own containers, volumes and run
+# directory. The ports are shared, so one runs at a time.
+STACK   ?= echo
+export STACK
+export COMPOSE_PROJECT_NAME := $(STACK)
 # Compose reads every service's variables, even for a command that starts only
 # the infrastructure, and the webhook key has no default on purpose. Postgres,
 # NATS and Redis never read it, so these commands pass the local key when there
@@ -12,12 +17,12 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 
 SERVICES    := gateway auth wallet transfer notification webhook recon feed
 DB_SERVICES := auth wallet transfer notification webhook recon feed
-RUN_DIR     := .run
+RUN_DIR     := $(if $(filter echo,$(STACK)),.run,.run/$(STACK))
 
 .PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
         fuzz loadtest loadtest-up chaos test-e2e verify images images-up images-down \
         vuln helm-lint k8s-secrets generate generate-check infra migrate up down reset \
-        logs clean keys seed-operator
+        logs clean keys seed-operator wait test-stack
 
 all: build
 
@@ -90,6 +95,13 @@ RPS      ?= 20
 USERS    ?= 10
 loadtest: build
 	@$(GO) run ./cmd/loadgen -duration $(DURATION) -rps $(RPS) -users $(USERS) $(LOADARGS)
+
+## End-to-end, load and chaos on a stack of their own, so the local one's data is
+## left alone. It keeps its data too, and is left running if a check fails.
+test-stack:
+	@$(MAKE) STACK=echo-test GATEWAY_RATE_LIMIT_SCALE=1000 RAIL_SIM_DELAY=150ms \
+		up seed-operator test-e2e loadtest chaos
+	@$(MAKE) STACK=echo-test down
 
 ## Chaos: run the stack under load, kill the saga worker, drop NATS, and check
 ## that nothing was lost, duplicated, or left stuck.
@@ -174,14 +186,17 @@ k8s-secrets:
 keys:
 	@go run ./cmd/devkeys -dir secrets
 
-## The operator account the local demo funds wallets with. Safe to run twice.
+## The local operator accounts. The demo funds wallets with the first; settling
+## an unknown transfer takes both. Safe to run twice.
 seed-operator: build
-	@AUTH_DATABASE_URL="postgres://echo_auth_app:echo_auth@localhost:5432/echo_auth?sslmode=disable" \
+	@for email in "$${AUTH_OPERATOR_EMAIL:-ops@echo.local}" "$${AUTH_SECOND_OPERATOR_EMAIL:-ops2@echo.local}"; do \
+		AUTH_DATABASE_URL="postgres://echo_auth_app:echo_auth@localhost:5432/echo_auth?sslmode=disable" \
 		AUTH_REDIS_URL="redis://localhost:6379" \
 		AUTH_SIGNING_KEY_FILE=secrets/jwt/auth.pem \
-		AUTH_OPERATOR_EMAIL="$${AUTH_OPERATOR_EMAIL:-ops@echo.local}" \
+		AUTH_OPERATOR_EMAIL="$$email" \
 		AUTH_OPERATOR_PASSWORD="$${AUTH_OPERATOR_PASSWORD:-operator password one}" \
-		./bin/auth -seed-operator
+		./bin/auth -seed-operator || exit 1; \
+	done
 
 ## Apply every service's embedded migrations to the local databases.
 migrate: build
@@ -213,6 +228,8 @@ up: infra build migrate
 			RAIL_CUTOFF_HOUR_UTC="$${RAIL_CUTOFF_HOUR_UTC:-24}" \
 			RAIL_BANK_CODE="$${RAIL_BANK_CODE:-000}" \
 			RAIL_HOLIDAYS="$${RAIL_HOLIDAYS:-}" \
+			RAIL_SIM_JOURNAL="$${RAIL_SIM_JOURNAL:-$(RUN_DIR)/switch}" \
+			WALLET_STATEMENTS_DIR="$${WALLET_STATEMENTS_DIR:-$(RUN_DIR)/statements}" \
 			AUTH_SIGNING_KEY_FILE="$${AUTH_SIGNING_KEY_FILE:-secrets/jwt/auth.pem}" \
 			AUTH_PUBLIC_KEYS_DIR="$${AUTH_PUBLIC_KEYS_DIR:-secrets/jwt}" \
 			AUTH_TRUST_DIR="$${AUTH_TRUST_DIR:-secrets/trust}" \
@@ -222,7 +239,7 @@ up: infra build migrate
 			NOTIFICATION_SIGNING_KEY_FILE="$${NOTIFICATION_SIGNING_KEY_FILE:-secrets/caller/notification.pem}" \
 			NOTIFICATION_TRUST_DIR="$${NOTIFICATION_TRUST_DIR:-secrets/trust}" \
 			NOTIFICATION_PROVIDER="$${NOTIFICATION_PROVIDER:-file}" \
-			NOTIFICATION_MESSAGE_DIR="$${NOTIFICATION_MESSAGE_DIR:-.run/mail}" \
+			NOTIFICATION_MESSAGE_DIR="$${NOTIFICATION_MESSAGE_DIR:-$(RUN_DIR)/mail}" \
 			WEBHOOK_SECRET_KEY="$$(cat secrets/webhook.key 2>/dev/null || (mkdir -p secrets && openssl rand -hex 32 > secrets/webhook.key && cat secrets/webhook.key))" \
 			WEBHOOK_TRUST_DIR="$${WEBHOOK_TRUST_DIR:-secrets/trust}" \
 			WEBHOOK_ALLOW_PRIVATE_HOSTS="$${WEBHOOK_ALLOW_PRIVATE_HOSTS:-127.0.0.1}" \
@@ -251,10 +268,22 @@ up: infra build migrate
 		echo $$! > $(RUN_DIR)/$$s.pid; \
 		echo "$$s started (log: $(RUN_DIR)/$$s.log)"; \
 	done
+	@$(MAKE) -s wait
 	@echo "health: http://localhost:8080/healthz   metrics: http://localhost:9080/metrics"
 	@echo "public API: http://localhost:8080/v1 (sign in at /v1/auth/login)"
 	@echo "wallet internal API: http://localhost:8182 (signed caller required)"
 	@echo "transfer internal API: http://localhost:8183 (signed caller required)"
+
+## Wait until every service says it is ready, and name the one that does not.
+wait:
+	@w="$${WALLET_HTTP_ADDR:-:8082}"; \
+	for s in auth:8081 wallet:$${w##*:} transfer:8083 notification:8084 webhook:8085 recon:8086 feed:8087 gateway:8080; do \
+		n=0; until curl -sf -m 2 -o /dev/null "http://localhost:$${s##*:}/readyz"; do \
+			n=$$((n + 1)); \
+			if [ $$n -ge 60 ]; then echo "$${s%%:*} is not ready; see $(RUN_DIR)/$${s%%:*}.log"; exit 1; fi; \
+			sleep 0.5; \
+		done; \
+	done
 
 ## Stop the services we started, then the stack. Data is kept.
 down:

@@ -49,7 +49,7 @@ published in production. The transfer service calls the wallet at `WALLET_URL`
 ```bash
 make keys            # Ed25519 keys under secrets/: auth's token key, and a
                      # caller key for the gateway, transfer and notification
-make seed-operator   # the operator account the demo funds wallets with
+make seed-operator   # two operators: one funds wallets, settling an unknown takes both
 ```
 
 The notification service sends mail through a provider chosen by
@@ -72,7 +72,11 @@ the local default) or `stub`; `RAIL_INBOUND_TOKEN` is the switch's credential an
 no default; `RAIL_OPEN_HOUR_UTC` and `RAIL_CUTOFF_HOUR_UTC` bound the session
 (`0` and `24` in the local stack, so it is always open); `RAIL_HOLIDAYS` lists
 `YYYY-MM-DD` days with no session; `RAIL_BANK_CODE` is the destination bank the
-simulator accepts. `RECON_TRANSFER_URL` enables rail settlement reconciliation.
+simulator accepts. `RAIL_SIM_JOURNAL` is a file where the simulator remembers what it
+did, so that it survives a crash of the service it runs in, and `RAIL_SIM_DELAY` is how
+long it takes to answer. An account number ending in `0000` does not exist, `0051` is
+refused, `0099` is paid but the answer is lost, and `0098` can never be explained.
+`RECON_TRANSFER_URL` enables rail settlement reconciliation.
 
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local

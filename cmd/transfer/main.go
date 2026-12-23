@@ -95,6 +95,8 @@ func run() error {
 	railCutoffHour := r.Int("RAIL_CUTOFF_HOUR_UTC", 16)
 	railBank := r.String("RAIL_BANK_CODE", "000")
 	railHolidays := r.String("RAIL_HOLIDAYS", "")
+	simJournal := r.String("RAIL_SIM_JOURNAL", "")
+	simDelay := r.Duration("RAIL_SIM_DELAY", 0)
 	internalAddr := r.String("TRANSFER_INTERNAL_ADDR", ":8183")
 	if err := r.Err(); err != nil {
 		return err
@@ -153,7 +155,14 @@ func run() error {
 	var destination transfer.Destination
 	switch railMode {
 	case "sim":
-		destination = transfer.NewRailDestination(rail.NewSimulator(), calendar, store, railBank, logger)
+		sim := rail.NewSimulator()
+		if simJournal != "" {
+			if sim, err = rail.OpenSimulator(simJournal); err != nil {
+				return err
+			}
+		}
+		sim.Delay = simDelay
+		destination = transfer.NewRailDestination(sim, calendar, store, railBank, logger)
 	case "stub":
 		destination = transfer.NewStubDestination()
 	default:

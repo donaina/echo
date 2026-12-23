@@ -67,8 +67,10 @@ SLOs the pilot is judged against.
   lock doing its job, not a defect.
 - **Chaos**: `chaos/run.sh` under load kills the transfer service with `SIGKILL`
   and stops NATS for six seconds. Recorded run: 1,000 requests, 100% success,
-  books balanced, no saga left non-terminal, outbox drained. Postgres pause and
-  clock skew remain nightly scenarios, not scripted here.
+  books balanced, outbox drained. That run sent nothing to another bank, and its
+  check for stuck sagas could not fail. Both were corrected on 2026-12-23: a third
+  of the load now goes through the switch, and the kill must land mid-send
+  (`reference/testing.md`). Postgres pause and clock skew are not scripted.
 - **The 5-million-entry, 50 ms proof** is not reproducible on a laptop; the
   equivalence tests and the derivation histogram are the checked-in evidence,
   and the nightly profile is where the number is measured.
