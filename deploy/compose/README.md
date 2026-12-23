@@ -39,7 +39,7 @@ outside this stack.
 ```bash
 make keys          # development Ed25519 keys under secrets/ (once)
 make up            # start the stack, build, migrate and run all seven services
-make seed-operator # the operator the demo funds wallets with
+make seed-operator # two operators; the demo funds wallets with the first
 make logs          # follow the services' logs
 make down          # stop the services and the stack, keeping data
 make reset         # stop everything, delete the volumes, start again

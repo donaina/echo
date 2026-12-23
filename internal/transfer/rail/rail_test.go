@@ -2,6 +2,7 @@ package rail
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 )
 
@@ -79,5 +80,42 @@ func TestNameEnquiryRefusesUnknownAccounts(t *testing.T) {
 	}
 	if _, err := sim.NameEnquiry(context.Background(), "0000000000", "000"); err == nil {
 		t.Fatal("enquiry for an unknown account succeeded")
+	}
+}
+
+// TestSimulatorRemembersAcrossARestart: what the switch did survives the crash
+// of the service it is simulated in, and the account number picks the outcome.
+func TestSimulatorRemembersAcrossARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "switch")
+	ctx := context.Background()
+	open := func() *Simulator {
+		sim, err := OpenSimulator(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sim
+	}
+	sim := open()
+	for _, c := range []struct {
+		id, account  string
+		answer, then Status
+	}{
+		{"paid", "0123456789", Applied, Applied},
+		{"refused", "012345" + EndsRefused, Rejected, Rejected},
+		{"lost", "012345" + EndsLostAnswer, Unknown, Applied},
+		{"unexplained", "012345" + EndsUnexplained, Unknown, Unknown},
+	} {
+		got, err := sim.Transfer(ctx, Request{InstructionID: c.id, DestinationAccount: c.account})
+		if err != nil || got.Status != c.answer {
+			t.Errorf("%s: transfer = %v, %v; want %v", c.id, got.Status, err, c.answer)
+		}
+		for name, s := range map[string]*Simulator{"same": sim, "restarted": open()} {
+			if q, err := s.StatusQuery(ctx, "", c.id); err != nil || q.Status != c.then {
+				t.Errorf("%s: %s simulator says %v, %v; want %v", c.id, name, q.Status, err, c.then)
+			}
+		}
+	}
+	if q, _ := open().StatusQuery(ctx, "", "never sent"); q.Status != Unknown {
+		t.Errorf("an instruction it never got = %v, want unknown", q.Status)
 	}
 }

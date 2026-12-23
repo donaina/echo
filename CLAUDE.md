@@ -30,7 +30,7 @@ Read the constitution before changing anything that touches money.
 | `make vuln` | Known vulnerabilities this code can reach; needs the network |
 | `make generate` | Regenerate the sqlc queries; `make verify` fails when they are stale |
 | `make keys` | Development Ed25519 keys under `secrets/` (token signing, and a caller key per calling service) |
-| `make seed-operator` | Create the local operator account (`ops@echo.local`) |
+| `make seed-operator` | Create the two local operator accounts (`ops@echo.local`, `ops2@echo.local`) |
 | `make images` / `make images-up` | Build the eight images, then run the platform from them |
 | `make helm-lint` / `make k8s-secrets` | Lint the chart; create its Kubernetes Secrets |
 | `make test-contract` | Envelope schema and event catalogue |
@@ -38,6 +38,7 @@ Read the constitution before changing anything that touches money.
 | `make fuzz` | Four fuzz targets, `FUZZTIME` each |
 | `make loadtest-up` / `make loadtest` | The stack with rate limits scaled, then load with an invariant check |
 | `make chaos` | Kill the saga worker and NATS under load, then assert nothing was lost |
+| `make test-stack` | End-to-end, load and chaos on a separate stack (`STACK=echo-test`); the local data is untouched |
 
 A single test:
 

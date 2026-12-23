@@ -23,7 +23,13 @@ against the catalogue in `events.md`. Fuzzing is `make fuzz` (four targets —
 fingerprint canonicalisation, envelope parsing, webhook signature headers, and
 the password verifier; the last found a real memory-exhaustion bug on its first
 run). End-to-end is a scripted journey against the running stack
-(`deploy/e2e/journey.sh`), not a Go test, because it starts real processes.
+(`deploy/e2e/journey.sh`), not a Go test, because it starts real processes. It sends
+to another bank through every answer the switch can give, settles one with two
+operators, receives a payment twice, and reconciles with the switch and the core.
+
+`make test-stack` runs end-to-end, load and chaos on a stack named `echo-test`, with its
+own containers, volumes and run directory. The ports are shared, so stop the local stack
+first; its data is not touched.
 
 A test belongs to exactly one tier. A test that needs a database and also asserts a
 domain rule is an integration test; the domain rule should have a unit test too.
@@ -129,6 +135,12 @@ make loadtest-up                       # the stack, rate limits scaled for a rig
 make loadtest DURATION=30s RPS=20 USERS=10
 ```
 
+`-bank-share` percent of the transfers (30 by default) go to another bank. The run
+follows each to its end, checks that it ended the way its account number asked for and
+that nothing is left held, then closes the settlement cycle and requires the rail
+reconciliation to find nothing unexplained. A request with no definite answer is repeated
+with the same idempotency key, as a client must.
+
 A load run that meets its latency target and leaves an unbalanced ledger has
 failed. The invariant check is part of the run, not an optional extra.
 
@@ -139,6 +151,14 @@ gave a p99 of 1.9 s: that is the per-account row lock serialising postings, not
 a defect, and it is why the rig creates enough accounts. The document's target
 of 200 TPS for 30 minutes is the nightly profile; the checked-in proof is this
 scaled run.
+
+**Recorded run (2026-12-23).** The same laptop, 40 accounts, 20 requests per second for 30
+seconds, 180 of 600 to another bank, the switch answering in 50 ms: 100% success, p50
+16 ms, p99 68 ms, every transfer ended as expected.
+
+**Known limit.** One transfer service sends to the switch one instruction at a time. With
+the switch answering in 1 s, most of the same 180 transfers were unfinished 20 seconds
+after the load stopped. Nothing was lost, but a slow switch delays every customer.
 
 ## Chaos
 
@@ -151,7 +171,13 @@ Scripted, with pass conditions written before running:
 | Drop NATS for 60 s | Money keeps moving; lag recovers |
 | Pause Postgres 30 s | Requests fail fast with 503; no hung goroutines after recovery |
 | Inject 2 s into the destination | `Unknown` recorded; resolved by enquiry |
+| Kill the transfer service mid-send | It asks the switch instead of sending again or refunding |
 | Clock skew ±5 min | Tokens and webhooks behave per documented tolerance |
+
+`make chaos` runs the first three and the mid-send kill; the rest are not scripted. It
+kills the transfer service until it dies with an instruction recorded and unanswered, and
+fails if that never happens. An instruction recorded but never sent stays `resolving`,
+which is correct: the switch cannot explain it, and it waits for two operators.
 
 ## What is deliberately not tested
 
