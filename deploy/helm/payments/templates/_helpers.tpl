@@ -50,6 +50,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         fsGroup: 65532
+      # Longer than the 30 seconds a transfer may take to hear from the switch.
+      terminationGracePeriodSeconds: 45
       containers:
         - name: {{ .name }}
           image: {{ include "payments.image" (dict "root" .root "name" .name) }}

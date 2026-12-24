@@ -156,9 +156,11 @@ scaled run.
 seconds, 180 of 600 to another bank, the switch answering in 50 ms: 100% success, p50
 16 ms, p99 68 ms, every transfer ended as expected.
 
-**Known limit.** One transfer service sends to the switch one instruction at a time. With
-the switch answering in 1 s, most of the same 180 transfers were unfinished 20 seconds
-after the load stopped. Nothing was lost, but a slow switch delays every customer.
+**A slow switch.** With the switch answering in 1 s, the same load once left most of its
+bank transfers unfinished 20 seconds after it stopped, because they were sent one at a
+time. Now 32 are in progress at once, and all 179 ended within those 20 seconds. The
+limit is still real: a switch that never answers holds each slot for 20 seconds, so one
+service then gets through about 96 calls a minute.
 
 ## Chaos
 
