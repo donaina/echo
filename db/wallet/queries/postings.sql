@@ -21,10 +21,12 @@ SET core_account_ref = EXCLUDED.core_account_ref,
 RETURNING *;
 
 -- name: DuePostings :many
+-- Blocked postings wait for someone to map their account, so they take only
+-- the room the others leave: enough of them would otherwise stop every posting.
 WITH due AS (
     SELECT id FROM postings
     WHERE status IN ('pending', 'unknown', 'blocked') AND next_attempt_at <= now()
-    ORDER BY next_attempt_at
+    ORDER BY status = 'blocked', next_attempt_at
     LIMIT $1
     FOR UPDATE SKIP LOCKED
 )

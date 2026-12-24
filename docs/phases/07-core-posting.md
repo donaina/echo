@@ -59,7 +59,8 @@ reconciliation makes it trustworthy.
   earlier day has already been reconciled.
 - **An account without a core mapping blocks its postings, visibly.** The
   operation still books in the platform ledger; its posting sits in `blocked`
-  with the reason, and the worker re-checks the mapping on each slow retry. The
+  with the reason, and the worker re-checks the mapping on each slow retry, after
+  every posting that can go out: however many are blocked, the rest still move. The
   mapping arrives through `POST /v1/accounts/{id}/mapping`, an operator action.
 - **A rejection freezes the account.** The ledger has money the core refused, so
   the account stops moving at once; the next reconciliation run opens the break
