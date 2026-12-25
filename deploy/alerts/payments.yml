@@ -21,6 +21,15 @@ groups:
           description: "Accounts without a recent checkpoint are deriving from full history. The checkpoint job is behind."
           runbook: deploy/runbooks/balance-derivation-slow.md
 
+      # The account is frozen as this fires, and the same fault can freeze more.
+      - alert: CoreRejected
+        expr: increase(echo_posting_attempts_total{outcome="rejected"}[15m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The core refused a movement the ledger has made"
+          description: "The customer's account was frozen. The ledger and the core disagree until someone settles which is right."
+          runbook: deploy/runbooks/posting-rejected.md
+
   - name: distribution
     rules:
       - alert: OutboxLagging

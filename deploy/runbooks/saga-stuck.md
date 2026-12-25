@@ -19,7 +19,8 @@ FROM transfer_sagas WHERE state NOT IN ('completed', 'failed')
 ORDER BY state_entered_at LIMIT 20;
 ```
 
-**What to do.**
+**What to do.** Many transfers in `resolving` at once is the bank connection:
+start with [rail-unknown.md](rail-unknown.md).
 1. Check the transfer service is running and ready.
 2. Check the wallet: a stuck `received`, `reserved`, `applied` or `releasing`
    is waiting on it, and `last_error` has its answer. `applied` is the urgent

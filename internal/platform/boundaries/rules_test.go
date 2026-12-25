@@ -194,6 +194,48 @@ func TestEveryAlertHasARunbook(t *testing.T) {
 	}
 }
 
+// TestEveryAlertReadsAMetricWeDeclare: a misspelt or removed metric is not an
+// error to Prometheus. The alert just never fires.
+func TestEveryAlertReadsAMetricWeDeclare(t *testing.T) {
+	declared := map[string]bool{}
+	name := regexp.MustCompile(`Name:\s*"(echo_[a-z_]+)"`)
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		for _, m := range name.FindAllSubmatch(raw, -1) {
+			declared[string(m[1])] = true
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "deploy/alerts/*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, expr := range regexp.MustCompile(`(?m)^\s*expr:.*$`).FindAll(raw, -1) {
+			for _, metric := range regexp.MustCompile(`echo_[a-z_]+`).FindAllString(string(expr), -1) {
+				read++
+				if !declared[metric] && !declared[strings.TrimSuffix(metric, "_bucket")] {
+					t.Errorf("%s reads %s, which nothing declares", path, metric)
+				}
+			}
+		}
+	}
+	if read == 0 {
+		t.Fatal("no alert reads a metric")
+	}
+}
+
 // TestImageBuildsWithTheDeclaredGo: a fixed go.mod and an old image ship the
 // vulnerability the fix was for.
 func TestImageBuildsWithTheDeclaredGo(t *testing.T) {

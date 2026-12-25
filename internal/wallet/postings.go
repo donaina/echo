@@ -31,6 +31,10 @@ var (
 	})
 )
 
+// A counter that first appears at one has not increased, so the alert on
+// refusals would miss the first since a restart. It starts at zero instead.
+func init() { postingAttempts.WithLabelValues("rejected") }
+
 // postingDelay is how long a posting waits before the core is asked again:
 // seconds, doubling with each attempt up to an hour.
 func postingDelay(attempts int32) time.Duration {

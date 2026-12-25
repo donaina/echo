@@ -18,6 +18,13 @@ var (
 	}, []string{"template", "outcome"})
 )
 
+// They start at zero, so that an alert sees the first dead message increase one.
+func init() {
+	for _, template := range []string{"transfer_receipt", "transfer_failed"} {
+		sentTotal.WithLabelValues(template, "dead")
+	}
+}
+
 // UserLookup resolves the address a user id refers to. The notification
 // service owns no copy of it (Article IX).
 type UserLookup interface {
