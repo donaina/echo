@@ -21,6 +21,9 @@ var (
 	}, []string{"outcome"})
 )
 
+// It starts at zero, so that an alert sees the first dead delivery increase it.
+func init() { attemptsTotal.WithLabelValues("dead") }
+
 // Schedule is how long the sender waits before each retry: a day and a bit in
 // all, so a receiver that is down overnight still gets everything.
 var Schedule = []time.Duration{

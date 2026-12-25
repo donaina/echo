@@ -11,7 +11,6 @@ import (
 	"os"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -63,11 +62,10 @@ func Setup(ctx context.Context, o Options) (*Telemetry, error) {
 		propagation.TraceContext{}, propagation.Baggage{},
 	))
 
+	// The packages declare their own metrics in the default registry, which
+	// also has the Go and process collectors. Both registries are served: an
+	// alert on a metric nobody can scrape never fires.
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(
-		collectors.NewGoCollector(),
-		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-	)
 	meterExp, err := otelprom.New(otelprom.WithRegisterer(reg))
 	if err != nil {
 		_ = tp.Shutdown(ctx)
@@ -81,7 +79,7 @@ func Setup(ctx context.Context, o Options) (*Telemetry, error) {
 
 	return &Telemetry{
 		Registry: reg,
-		Metrics:  promhttp.HandlerFor(reg, promhttp.HandlerOpts{}),
+		Metrics:  promhttp.HandlerFor(prometheus.Gatherers{prometheus.DefaultGatherer, reg}, promhttp.HandlerOpts{}),
 		tracer:   tp.Tracer("echo/" + o.Service),
 		shutdown: []func(context.Context) error{tp.Shutdown, mp.Shutdown},
 	}, nil
