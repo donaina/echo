@@ -101,6 +101,21 @@ func (s *Store) FailRun(ctx context.Context, id, cause string) error {
 	})
 }
 
+// LastRailCycle returns the closing time of the cycle the day's last successful
+// rail run compared, or empty if there was none.
+func (s *Store) LastRailCycle(ctx context.Context, day time.Time, currency string) (string, error) {
+	at, err := s.q.LastRailCycle(ctx, recondb.LastRailCycleParams{
+		BusinessDate: pgtype.Date{Time: day, Valid: true}, Currency: currency,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("recon: last rail run: %w", err)
+	}
+	return at, nil
+}
+
 // Runs lists recent runs.
 func (s *Store) Runs(ctx context.Context, limit int32) ([]Run, error) {
 	rows, err := s.q.ListRuns(ctx, limit)

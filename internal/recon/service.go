@@ -270,6 +270,7 @@ func (s *Service) RunRail(ctx context.Context, opts RunOptions) (Run, error) {
 
 	summary, _ := json.Marshal(map[string]any{
 		"cycle_net_minor": cycle.NetPositionMinor, "ledger_net_minor": ledgerNet,
+		"cycle_closed_at": closingTime(cycle),
 	})
 	if err := s.store.FinishRun(ctx, run, Result{
 		Matched: matched, Unexplained: unexplained, Summary: summary,
@@ -281,6 +282,47 @@ func (s *Service) RunRail(ctx context.Context, opts RunOptions) (Run, error) {
 	run.Unexplained = int32(unexplained)
 	return run, nil
 }
+
+// How far back RecheckRail looks for closed cycles, and how long it leaves one
+// alone: a payment that changed the day may still be reaching the ledger.
+const (
+	recheckWindow = 7 * 24 * time.Hour
+	recheckDelay  = 5 * time.Minute
+)
+
+// RecheckRail reconciles every past day whose cycle was closed, or closed
+// again, since its last successful run, and returns how many it ran. A day
+// that fails does not stop the others and is tried again next time.
+func (s *Service) RecheckRail(ctx context.Context, currency string) (int, error) {
+	if s.railCycle == nil {
+		return 0, fmt.Errorf("the rail is not configured for reconciliation")
+	}
+	now := s.now().UTC()
+	cycles, err := s.railCycle.ClosedSince(ctx, now.Add(-recheckWindow))
+	if err != nil {
+		return 0, err
+	}
+	ran := 0
+	var failed []error
+	for _, c := range cycles {
+		if c.Currency != currency || c.ClosedAt.IsZero() || c.ClosedAt.After(now.Add(-recheckDelay)) ||
+			!c.BusinessDate.Before(now.Truncate(24*time.Hour)) {
+			continue
+		}
+		last, err := s.store.LastRailCycle(ctx, c.BusinessDate, currency)
+		if err == nil && last != closingTime(c) {
+			ran++
+			_, err = s.RunRail(ctx, RunOptions{BusinessDate: c.BusinessDate, Currency: currency})
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", c.BusinessDate.Format(time.DateOnly), err))
+		}
+	}
+	return ran, errors.Join(failed...)
+}
+
+// closingTime identifies the version of a cycle a run compared.
+func closingTime(c Cycle) string { return c.ClosedAt.UTC().Format(time.RFC3339Nano) }
 
 // Assign hands a break to a person.
 func (s *Service) Assign(ctx context.Context, id, actor, assignee string) (Break, error) {
