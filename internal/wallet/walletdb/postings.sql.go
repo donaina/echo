@@ -83,7 +83,7 @@ const duePostings = `-- name: DuePostings :many
 WITH due AS (
     SELECT id FROM postings
     WHERE status IN ('pending', 'unknown', 'blocked') AND next_attempt_at <= now()
-    ORDER BY next_attempt_at
+    ORDER BY status = 'blocked', next_attempt_at
     LIMIT $1
     FOR UPDATE SKIP LOCKED
 )
@@ -94,6 +94,8 @@ WHERE p.id = due.id
 RETURNING p.id, p.transaction_id, p.tenant_id, p.operation_type, p.account_id, p.core_account_ref, p.amount_minor, p.currency, p.value_date, p.reference_number, p.status, p.attempts, p.next_attempt_at, p.core_ref, p.last_error, p.created_at, p.updated_at, p.reverses_reference
 `
 
+// Blocked postings wait for someone to map their account, so they take only
+// the room the others leave: enough of them would otherwise stop every posting.
 func (q *Queries) DuePostings(ctx context.Context, limit int32) ([]Posting, error) {
 	rows, err := q.db.Query(ctx, duePostings, limit)
 	if err != nil {

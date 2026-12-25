@@ -97,7 +97,11 @@ func run() error {
 	railHolidays := r.String("RAIL_HOLIDAYS", "")
 	simJournal := r.String("RAIL_SIM_JOURNAL", "")
 	simDelay := r.Duration("RAIL_SIM_DELAY", 0)
+	concurrency := r.Int("TRANSFER_CONCURRENCY", 32)
 	internalAddr := r.String("TRANSFER_INTERNAL_ADDR", ":8183")
+	if concurrency < 1 {
+		r.Fail("TRANSFER_CONCURRENCY must be at least 1")
+	}
 	if err := r.Err(); err != nil {
 		return err
 	}
@@ -173,7 +177,18 @@ func run() error {
 		// An outbound through the rail pays the switch's settlement account.
 		orchestrator.CaptureTo = "rail"
 	}
-	go orchestrator.Run(ctx)
+	orchestrator.Concurrency = concurrency
+	stepped := make(chan struct{})
+	go func() {
+		defer close(stepped)
+		orchestrator.Run(ctx)
+	}()
+	// Exiting with an instruction on its way to the switch leaves a transfer
+	// nobody can explain. No step outlives its lease, so this ends.
+	defer func() {
+		stop()
+		<-stepped
+	}()
 	go store.ReportStates(ctx, 15*time.Second)
 
 	idemStore := idempotency.NewStore(pool)

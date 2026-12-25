@@ -84,6 +84,40 @@ func TestPostingBlockedWithoutMapping(t *testing.T) {
 	_ = settlement
 }
 
+// TestBlockedPostingsDoNotHoldUpTheRest: more unmapped postings than the worker
+// takes in one batch have been due for longer, and a mapped one still goes out.
+func TestBlockedPostingsDoNotHoldUpTheRest(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	mustSystemAccount(t, s, ledger.AccountSettlement)
+	unmapped := openAccount(t, s, ledger.AccountWallet, strPtr("user-bob"))
+	alice := openAccount(t, s, ledger.AccountWallet, strPtr("user-alice"))
+	mock := posting.NewMock()
+	worker := newWorker(t, s, mock)
+	worker.BatchSize = 3
+	for range worker.BatchSize + 1 {
+		if _, err := s.Fund(ctx, operator(), unmapped.ID, 1_000, "NGN", "", "ref", "corr"); err != nil {
+			t.Fatalf("Fund: %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE postings SET next_attempt_at = now() - interval '1 minute'`); err != nil {
+		t.Fatalf("make them due: %v", err)
+	}
+	if _, err := s.UpsertMapping(ctx, alice.ID, "core-alice", "savings"); err != nil {
+		t.Fatalf("UpsertMapping: %v", err)
+	}
+	tx, err := s.Fund(ctx, operator(), alice.ID, 1_000, "NGN", "", "ref", "corr")
+	if err != nil {
+		t.Fatalf("Fund: %v", err)
+	}
+	if _, err := worker.Once(ctx); err != nil {
+		t.Fatalf("Once: %v", err)
+	}
+	if p := postingFor(t, s, tx.ID); p.Status != "posted" {
+		t.Fatalf("posting status = %q, want posted ahead of the blocked ones", p.Status)
+	}
+}
+
 // TestPostingUnknownThenEnquiryResolves is Article VII at the core seam: an
 // unanswered operation is enquired about, never re-posted blindly, and the
 // truth decides its status.

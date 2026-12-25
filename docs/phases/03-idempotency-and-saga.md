@@ -153,6 +153,9 @@ saga that has no `capture_tx_id`, so no worker can finish a transfer without its
 - [ ] State transitions are guarded: a transition is a conditional
       `UPDATE ... WHERE state = $expected`. A lost race is a retry, never a double
       transition.
+- [ ] A worker steps many sagas at once (`TRANSFER_CONCURRENCY`), so a destination slow
+      to answer one holds up nobody else. It claims only what it can start, gives up on
+      an answer before its lease ends, and waits for its steps before it exits.
 - [ ] A worker polls due sagas with `FOR UPDATE SKIP LOCKED`, so several workers can
       run without contention.
 - [ ] The request handler creates the saga and returns `202 Accepted` with the saga

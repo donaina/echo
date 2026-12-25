@@ -76,7 +76,10 @@ simulator accepts. `RAIL_SIM_JOURNAL` is a file where the simulator remembers wh
 did, so that it survives a crash of the service it runs in, and `RAIL_SIM_DELAY` is how
 long it takes to answer. An account number ending in `0000` does not exist, `0051` is
 refused, `0099` is paid but the answer is lost, and `0098` can never be explained.
-`RECON_TRANSFER_URL` enables rail settlement reconciliation.
+`TRANSFER_CONCURRENCY` is how many transfers one transfer service works on at once (32);
+each waits up to 20 seconds for the switch, so set it for the switch's own limit on
+concurrent calls and for how slow it can be. On shutdown the service waits for calls
+already made, for up to 30 seconds. `RECON_TRANSFER_URL` enables rail settlement reconciliation.
 
 Only the gateway's port is public. Postgres is on `:5432`, NATS on `:4222`
 (monitoring `:8222`), Redis on `:6379`. The service ports are for local

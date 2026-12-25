@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/donaina/echo/internal/platform/caller"
@@ -167,19 +168,26 @@ type Event struct {
 	Data map[string]any
 }
 
-// Orchestrator drives due sagas one step at a time. Any number can run: the
-// claim and the conditional transitions keep them out of each other's way.
+// Orchestrator drives due sagas, each one step at a time and many at once, so
+// a destination slow to answer for one does not hold up the rest. Any number
+// can run: the claim and the conditional transitions keep them out of each
+// other's way.
 type Orchestrator struct {
 	store       *Store
 	wallet      Wallet
 	destination Destination
 	logger      *slog.Logger
 
-	BatchSize int
-	Lease     time.Duration
-	Poll      time.Duration
-	Backoff   time.Duration
-	HoldTTL   time.Duration
+	// Concurrency is how many sagas are stepped at once.
+	Concurrency int
+	// Lease is how long a claim keeps other workers away. No step outlives it.
+	Lease time.Duration
+	// Answer is how long the destination has to answer one call. It leaves
+	// room in the lease to act on the answer, or on its absence.
+	Answer  time.Duration
+	Poll    time.Duration
+	Backoff time.Duration
+	HoldTTL time.Duration
 
 	// CaptureTo is the system account a capture pays into: settlement for a
 	// destination the core books, rail for one the switch carried.
@@ -195,8 +203,9 @@ func NewOrchestrator(store *Store, wallet Wallet, destination Destination, logge
 		wallet:      wallet,
 		destination: destination,
 		logger:      logger,
-		BatchSize:   10,
+		Concurrency: 32,
 		Lease:       30 * time.Second,
+		Answer:      20 * time.Second,
 		Poll:        time.Second,
 		Backoff:     time.Second,
 		HoldTTL:     15 * time.Minute,
@@ -213,16 +222,28 @@ func (o *Orchestrator) Wake() {
 	}
 }
 
-// Run claims and steps due sagas until ctx is canceled.
+// Run claims and steps due sagas until ctx is canceled, then returns once the
+// steps it started have finished. It claims only what it can start at once: a
+// saga waiting for a free slot would be using up its lease.
 func (o *Orchestrator) Run(ctx context.Context) {
-	o.logger.Info("orchestrator started", "lease", o.Lease)
+	o.logger.Info("orchestrator started", "lease", o.Lease, "concurrency", o.Concurrency)
+	var steps sync.WaitGroup
+	defer steps.Wait()
+	slots := make(chan struct{}, o.Concurrency)
 	for ctx.Err() == nil {
-		n, err := o.RunOnce(ctx)
-		if err != nil && ctx.Err() == nil {
-			o.logger.Warn("claim sagas", "err", err)
-		}
-		if n > 0 {
-			continue
+		if free := cap(slots) - len(slots); free > 0 {
+			batch, err := o.store.Claim(ctx, int32(free), o.Lease)
+			if err != nil && ctx.Err() == nil {
+				o.logger.Warn("claim sagas", "err", err)
+			}
+			for _, s := range batch {
+				slots <- struct{}{}
+				steps.Go(func() {
+					o.step(ctx, s)
+					<-slots
+					o.Wake() // its next step is due, and so may another saga be
+				})
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -232,20 +253,26 @@ func (o *Orchestrator) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce claims one batch and takes one step of each saga in it.
+// RunOnce claims one batch, takes one step of each saga in it, and waits for
+// them all.
 func (o *Orchestrator) RunOnce(ctx context.Context) (int, error) {
-	batch, err := o.store.Claim(ctx, int32(o.BatchSize), o.Lease)
+	batch, err := o.store.Claim(ctx, int32(o.Concurrency), o.Lease)
 	if err != nil {
 		return 0, err
 	}
+	var steps sync.WaitGroup
 	for _, s := range batch {
-		// A step that has started finishes, even during shutdown.
-		o.step(context.WithoutCancel(ctx), s)
+		steps.Go(func() { o.step(ctx, s) })
 	}
+	steps.Wait()
 	return len(batch), nil
 }
 
+// step takes one step of a claimed saga. A step that has started finishes,
+// even during shutdown, but never outlives its lease.
 func (o *Orchestrator) step(ctx context.Context, s Saga) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.Lease)
+	defer cancel()
 	log := o.logger.With("transfer", s.ID, "state", s.State)
 	// Every wallet call is made as the transfer service, acting for the user
 	// who opened the saga. The wallet checks that subject against the
@@ -274,7 +301,9 @@ func (o *Orchestrator) step(ctx context.Context, s Saga) {
 
 func (o *Orchestrator) reserve(ctx context.Context, log *slog.Logger, s Saga) {
 	if screener, ok := o.destination.(Screener); ok {
-		if err := screener.Screen(ctx, creditRequest(s)); err != nil {
+		answer, cancel := context.WithTimeout(ctx, o.Answer)
+		defer cancel()
+		if err := screener.Screen(answer, creditRequest(s)); err != nil {
 			if rej, ok := asRejection(err); ok {
 				o.fail(ctx, log, s, StateReceived, rej.Code)
 				return
@@ -327,7 +356,9 @@ func (o *Orchestrator) commit(ctx context.Context, log *slog.Logger, s Saga) {
 }
 
 func (o *Orchestrator) credit(ctx context.Context, log *slog.Logger, s Saga) {
-	result, err := o.destination.Credit(ctx, creditRequest(s))
+	answer, cancel := context.WithTimeout(ctx, o.Answer)
+	defer cancel()
+	result, err := o.destination.Credit(answer, creditRequest(s))
 	if errors.Is(err, ErrNotSent) {
 		o.retry(ctx, log, s, err)
 		return
@@ -438,7 +469,9 @@ func (o *Orchestrator) compensate(ctx context.Context, log *slog.Logger, s Saga)
 }
 
 func (o *Orchestrator) resolve(ctx context.Context, log *slog.Logger, s Saga) {
-	result, err := o.destination.Enquiry(ctx, s.ID)
+	answer, cancel := context.WithTimeout(ctx, o.Answer)
+	defer cancel()
+	result, err := o.destination.Enquiry(answer, s.ID)
 	if err != nil {
 		o.retry(ctx, log, s, err)
 		return
