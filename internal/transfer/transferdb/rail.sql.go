@@ -100,6 +100,50 @@ func (q *Queries) CreateRailInstruction(ctx context.Context, arg CreateRailInstr
 	return result.RowsAffected(), nil
 }
 
+const dueCycles = `-- name: DueCycles :many
+WITH ended AS (
+    SELECT business_date FROM rail_sessions
+    GROUP BY business_date HAVING max(cutoff_at) <= now()
+), positions AS (
+    SELECT business_date, $1::text AS currency FROM ended
+    UNION
+    SELECT business_date, currency FROM settlement_totals WHERE business_date IN (SELECT business_date FROM ended)
+)
+SELECT p.business_date::date AS business_date, p.currency::text AS currency FROM positions p
+WHERE NOT EXISTS (
+    SELECT 1 FROM settlement_cycles c
+    WHERE c.business_date = p.business_date AND c.currency = p.currency)
+ORDER BY 1, 2
+`
+
+type DueCyclesRow struct {
+	BusinessDate pgtype.Date
+	Currency     string
+}
+
+// Days whose last session is past its cut-off and whose position is not closed,
+// in every currency that moved and always in the platform's own: a day on
+// which nothing moved is a claim to check too.
+func (q *Queries) DueCycles(ctx context.Context, currency string) ([]DueCyclesRow, error) {
+	rows, err := q.db.Query(ctx, dueCycles, currency)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueCyclesRow
+	for rows.Next() {
+		var i DueCyclesRow
+		if err := rows.Scan(&i.BusinessDate, &i.Currency); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ensureRailSession = `-- name: EnsureRailSession :one
 INSERT INTO rail_sessions (id, business_date, opened_at, cutoff_at)
 VALUES ($1, $2, $3, $4)

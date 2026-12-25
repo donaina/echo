@@ -41,6 +41,10 @@ type RailInstruction struct {
 	Detail             *string
 }
 
+// SettlementCurrency is the currency the platform settles in every day, whether
+// or not anything moved.
+const SettlementCurrency = "NGN"
+
 // SettlementCycle is the net position with the switch for a day.
 type SettlementCycle struct {
 	ID               string
@@ -180,6 +184,23 @@ func (s *Store) SettleCycle(ctx context.Context, day time.Time, currency string)
 	return cycleFromRow(row), nil
 }
 
+// CloseDueCycles closes every day whose sessions are past their cut-off and
+// that nobody has closed, and returns those days.
+func (s *Store) CloseDueCycles(ctx context.Context) ([]time.Time, error) {
+	due, err := s.q.DueCycles(ctx, SettlementCurrency)
+	if err != nil {
+		return nil, fmt.Errorf("transfer: due cycles: %w", err)
+	}
+	var closed []time.Time
+	for _, c := range due {
+		if _, err := s.SettleCycle(ctx, c.BusinessDate.Time, c.Currency); err != nil {
+			return closed, err
+		}
+		closed = append(closed, c.BusinessDate.Time)
+	}
+	return closed, nil
+}
+
 // RecheckCycles closes again every past day whose instructions changed after it
 // was closed, and returns those days. Reconciliation sees the new closing time
 // and compares the day with the ledger again.
@@ -201,11 +222,24 @@ func (s *Store) RecheckCycles(ctx context.Context) ([]time.Time, error) {
 	return changed, nil
 }
 
-// WatchCycles rechecks closed cycles until ctx ends.
-func (s *Store) WatchCycles(ctx context.Context, logger *slog.Logger, every time.Duration) {
+// WatchCycles closes each day at its cut-off, and again if it changes, until
+// ctx ends. It opens every day's session itself, so that a day without a
+// transfer is closed like any other.
+func (s *Store) WatchCycles(ctx context.Context, calendar *Calendar, logger *slog.Logger, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
+		if _, _, err := calendar.Open(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "open the day's rail session", "err", err)
+		}
+		closed, err := s.CloseDueCycles(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "close settlement cycles", "err", err)
+		}
+		for _, day := range closed {
+			logger.InfoContext(ctx, "settlement cycle closed at its cut-off",
+				"business_date", day.Format(time.DateOnly))
+		}
 		days, err := s.RecheckCycles(ctx)
 		if err != nil && ctx.Err() == nil {
 			logger.WarnContext(ctx, "recheck settlement cycles", "err", err)
