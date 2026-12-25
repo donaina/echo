@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,7 @@ type SettlementCycle struct {
 	InboundMinor     int64
 	OutboundMinor    int64
 	NetPositionMinor int64
+	ClosedAt         time.Time
 }
 
 // EnsureSession opens (or finds) the session for a business date.
@@ -163,73 +165,74 @@ func (s *Store) UpdateInstruction(ctx context.Context, id, status, railRef, code
 	})
 }
 
-// InstructionsForDay returns a day's instructions in a currency.
-func (s *Store) InstructionsForDay(ctx context.Context, day time.Time, currency string) ([]RailInstruction, error) {
-	rows, err := s.q.RailInstructionsForDay(ctx, transferdb.RailInstructionsForDayParams{
+// SettleCycle closes the day's position from the instructions that moved
+// money: what the switch says it will settle, computed from what it said it
+// did.
+func (s *Store) SettleCycle(ctx context.Context, day time.Time, currency string) (SettlementCycle, error) {
+	row, err := s.q.CloseSettlementCycle(ctx, transferdb.CloseSettlementCycleParams{
+		ID:           ulid.Make().String(),
 		BusinessDate: pgtype.Date{Time: day, Valid: true},
 		Currency:     currency,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("transfer: rail instructions for day: %w", err)
-	}
-	out := make([]RailInstruction, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, instructionFromRow(r))
-	}
-	return out, nil
-}
-
-// SettleCycle closes the day's position from the instructions that moved
-// money: what the switch says it will settle, computed from what it said it
-// did. An inbound credit held in suspense moved money too: the switch
-// delivered it, and only the account it landed in differs.
-func (s *Store) SettleCycle(ctx context.Context, day time.Time, currency string) (SettlementCycle, error) {
-	instructions, err := s.InstructionsForDay(ctx, day, currency)
-	if err != nil {
-		return SettlementCycle{}, err
-	}
-	var inbound, outbound int64
-	for _, ins := range instructions {
-		if !settles(ins) {
-			continue
-		}
-		if ins.Direction == "inbound" {
-			inbound += ins.AmountMinor
-		} else {
-			outbound += ins.AmountMinor
-		}
-	}
-	row, err := s.q.UpsertSettlementCycle(ctx, transferdb.UpsertSettlementCycleParams{
-		ID:               ulid.Make().String(),
-		BusinessDate:     pgtype.Date{Time: day, Valid: true},
-		Currency:         currency,
-		InboundMinor:     inbound,
-		OutboundMinor:    outbound,
-		NetPositionMinor: inbound - outbound,
-	})
-	if err != nil {
 		return SettlementCycle{}, fmt.Errorf("transfer: settle cycle: %w", err)
 	}
-	return SettlementCycle{
-		ID: row.ID, BusinessDate: row.BusinessDate.Time, Currency: row.Currency,
-		InboundMinor: row.InboundMinor, OutboundMinor: row.OutboundMinor,
-		NetPositionMinor: row.NetPositionMinor,
-	}, nil
+	return cycleFromRow(row), nil
 }
 
-// Cycles lists recent settlement cycles.
-func (s *Store) Cycles(ctx context.Context, limit int32) ([]SettlementCycle, error) {
-	rows, err := s.q.ListSettlementCycles(ctx, limit)
+// RecheckCycles closes again every past day whose instructions changed after it
+// was closed, and returns those days. Reconciliation sees the new closing time
+// and compares the day with the ledger again.
+func (s *Store) RecheckCycles(ctx context.Context) ([]time.Time, error) {
+	touched, err := s.q.TouchedCycles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("transfer: touched cycles: %w", err)
+	}
+	var changed []time.Time
+	for _, c := range touched {
+		moved, err := s.q.RecheckCycle(ctx, transferdb.RecheckCycleParams(c))
+		if err != nil {
+			return changed, fmt.Errorf("transfer: recheck cycle: %w", err)
+		}
+		if moved {
+			changed = append(changed, c.BusinessDate.Time)
+		}
+	}
+	return changed, nil
+}
+
+// WatchCycles rechecks closed cycles until ctx ends.
+func (s *Store) WatchCycles(ctx context.Context, logger *slog.Logger, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		days, err := s.RecheckCycles(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "recheck settlement cycles", "err", err)
+		}
+		for _, day := range days {
+			logger.WarnContext(ctx, "a closed settlement cycle changed and was closed again",
+				"business_date", day.Format(time.DateOnly))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Cycles lists settlement cycles closed at or after since, newest day first.
+func (s *Store) Cycles(ctx context.Context, since time.Time, limit int32) ([]SettlementCycle, error) {
+	rows, err := s.q.ListSettlementCycles(ctx, transferdb.ListSettlementCyclesParams{
+		ClosedSince: pgtype.Timestamptz{Time: since, Valid: true}, RowLimit: limit,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("transfer: list cycles: %w", err)
 	}
 	out := make([]SettlementCycle, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SettlementCycle{
-			ID: r.ID, BusinessDate: r.BusinessDate.Time, Currency: r.Currency,
-			InboundMinor: r.InboundMinor, OutboundMinor: r.OutboundMinor,
-			NetPositionMinor: r.NetPositionMinor,
-		})
+		out = append(out, cycleFromRow(r))
 	}
 	return out, nil
 }
@@ -269,11 +272,6 @@ func (s *Store) RecordInboundApplied(ctx context.Context, ins RailInstruction, r
 		})
 		return err
 	})
-}
-
-// settles reports whether an instruction is in the switch's settlement total.
-func settles(ins RailInstruction) bool {
-	return ins.Status == "applied" || ins.Direction == "inbound" && ins.Status == "suspense"
 }
 
 func nullableStr(s string) *string {
@@ -319,9 +317,13 @@ func (s *Store) Cycle(ctx context.Context, day time.Time, currency string) (Sett
 	if err != nil {
 		return SettlementCycle{}, fmt.Errorf("transfer: get settlement cycle: %w", err)
 	}
+	return cycleFromRow(row), nil
+}
+
+func cycleFromRow(r transferdb.SettlementCycle) SettlementCycle {
 	return SettlementCycle{
-		ID: row.ID, BusinessDate: row.BusinessDate.Time, Currency: row.Currency,
-		InboundMinor: row.InboundMinor, OutboundMinor: row.OutboundMinor,
-		NetPositionMinor: row.NetPositionMinor,
-	}, nil
+		ID: r.ID, BusinessDate: r.BusinessDate.Time, Currency: r.Currency,
+		InboundMinor: r.InboundMinor, OutboundMinor: r.OutboundMinor,
+		NetPositionMinor: r.NetPositionMinor, ClosedAt: r.ClosedAt.Time,
+	}
 }

@@ -97,6 +97,7 @@ type SettlementCycle struct {
 	NetPositionMinor int64
 	Status           string
 	ClosedAt         pgtype.Timestamptz
+	CheckedAt        pgtype.Timestamptz
 }
 
 type SettlementProposal struct {
@@ -111,6 +112,13 @@ type SettlementProposal struct {
 	ApprovedBy *string
 	CreatedAt  pgtype.Timestamptz
 	ClosedAt   pgtype.Timestamptz
+}
+
+type SettlementTotal struct {
+	BusinessDate  pgtype.Date
+	Currency      string
+	InboundMinor  int64
+	OutboundMinor int64
 }
 
 type TransferSaga struct {

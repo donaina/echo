@@ -292,3 +292,80 @@ func TestInboundIsBookedOnItsSessionsDay(t *testing.T) {
 		t.Fatalf("credited on %s, want %s", f.wallet.creditedOn, yesterday)
 	}
 }
+
+// TestADayThatChangesIsClosedAgain: money that lands on a day after its cycle
+// closed, in either direction, changes the cycle and its closing time. Nothing
+// else does.
+func TestADayThatChangesIsClosedAgain(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	yesterday := today.AddDate(0, 0, -1)
+	for id, day := range map[string]time.Time{"nip-y": yesterday, "nip-t": today} {
+		if _, err := f.store.EnsureSession(ctx, id, day, day, day.AddDate(0, 0, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(id, session, direction, status string, amount int64) {
+		t.Helper()
+		if _, _, err := f.store.RecordInstruction(ctx, transfer.RailInstruction{
+			ID: id, SessionID: session, Direction: direction, InstructionID: id,
+			AmountMinor: amount, Currency: "NGN", Status: status,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("out", "nip-y", "outbound", "unknown", 300)
+	for _, day := range []time.Time{yesterday, today} {
+		if _, err := f.store.SettleCycle(ctx, day, "NGN"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recheck := func(step string, days int, net int64) transfer.SettlementCycle {
+		t.Helper()
+		before, err := f.store.Cycle(ctx, yesterday, "NGN")
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := f.store.RecheckCycles(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := f.store.Cycle(ctx, yesterday, "NGN")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(changed) != days || after.NetPositionMinor != net || after.ClosedAt.After(before.ClosedAt) != (days > 0) {
+			t.Fatalf("%s: %d days changed, net %d, closed %s then %s; want %d days, net %d",
+				step, len(changed), after.NetPositionMinor, before.ClosedAt, after.ClosedAt, days, net)
+		}
+		return after
+	}
+
+	recheck("nothing moved", 0, 0)
+	if status, out := inbound(t, railServer(t, f), "nip-y", "in-late", "alice", 1_000); status != http.StatusOK {
+		t.Fatalf("inbound = %d %v", status, out)
+	}
+	recheck("a late inbound", 1, 1_000)
+	recheck("the same again", 0, 1_000)
+	if err := f.store.UpdateInstruction(ctx, "out", "applied", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	recheck("a late answer", 1, 700)
+
+	// Written before the last check but committed after it.
+	record("slow", "nip-y", "inbound", "suspense", 5)
+	if _, err := f.pool.Exec(ctx, `UPDATE rail_instructions SET updated_at = now() - interval '10 minutes' WHERE id = 'slow'`); err != nil {
+		t.Fatal(err)
+	}
+	last := recheck("a slow commit", 1, 705)
+
+	record("in-today", "nip-t", "inbound", "applied", 50)
+	recheck("a day still running", 0, 705)
+
+	for since, want := range map[time.Time]int{{}: 2, last.ClosedAt: 1, last.ClosedAt.Add(time.Second): 0} {
+		if got, err := f.store.Cycles(ctx, since, 10); err != nil || len(got) != want {
+			t.Errorf("cycles closed since %s = %d, %v; want %d", since, len(got), err, want)
+		}
+	}
+}

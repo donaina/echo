@@ -69,6 +69,7 @@ Indexes that matter:
 |---|---|---|
 | `transfer_sagas` | `id`, `state`, `request` (JSONB), `hold_id`, `capture_tx_id`, `value_date`, `attempts`, `next_attempt_at`, `remote_ref` | State machine in S3; not `completed` without a `capture_tx_id` |
 | `name_enquiries` | `transfer_id`, `enquiry_ref` | The switch's reference for an outbound transfer's name enquiry; no account holder name |
+| `settlement_cycles` | `(business_date, currency)`, `inbound_minor`, `outbound_minor`, `net_position_minor`, `closed_at`, `checked_at` | Closed again, with a new `closed_at`, when its instructions change |
 | `settlement_proposals` | `transfer_id`, `session_id`, `outcome`, `evidence`, `status`, `proposed_by`, `approved_by` | ADR 0012; one open per transfer, and two different people |
 | `saga_steps` | `saga_id`, `step`, `started_at`, `finished_at`, `outcome`, `detail` | Append-only history; the audit trail of a saga |
 | `inbox` | `(consumer_name, event_id)` primary key | Consumer idempotency |

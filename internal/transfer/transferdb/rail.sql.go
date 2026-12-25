@@ -20,6 +20,44 @@ func (q *Queries) CloseRailSession(ctx context.Context, id string) error {
 	return err
 }
 
+const closeSettlementCycle = `-- name: CloseSettlementCycle :one
+INSERT INTO settlement_cycles (id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, checked_at)
+SELECT $1, $2::date, $3,
+       COALESCE(SUM(t.inbound_minor), 0)::bigint, COALESCE(SUM(t.outbound_minor), 0)::bigint,
+       COALESCE(SUM(t.inbound_minor - t.outbound_minor), 0)::bigint, now()
+FROM settlement_totals t
+WHERE t.business_date = $2::date AND t.currency = $3
+ON CONFLICT (business_date, currency) DO UPDATE
+SET inbound_minor = EXCLUDED.inbound_minor,
+    outbound_minor = EXCLUDED.outbound_minor,
+    net_position_minor = EXCLUDED.net_position_minor,
+    closed_at = now(), checked_at = now()
+RETURNING id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at, checked_at
+`
+
+type CloseSettlementCycleParams struct {
+	ID           string
+	BusinessDate pgtype.Date
+	Currency     string
+}
+
+func (q *Queries) CloseSettlementCycle(ctx context.Context, arg CloseSettlementCycleParams) (SettlementCycle, error) {
+	row := q.db.QueryRow(ctx, closeSettlementCycle, arg.ID, arg.BusinessDate, arg.Currency)
+	var i SettlementCycle
+	err := row.Scan(
+		&i.ID,
+		&i.BusinessDate,
+		&i.Currency,
+		&i.InboundMinor,
+		&i.OutboundMinor,
+		&i.NetPositionMinor,
+		&i.Status,
+		&i.ClosedAt,
+		&i.CheckedAt,
+	)
+	return i, err
+}
+
 const createRailInstruction = `-- name: CreateRailInstruction :execrows
 INSERT INTO rail_instructions (
     id, session_id, direction, instruction_id, reference_number, account_id,
@@ -189,7 +227,7 @@ func (q *Queries) GetRailSession(ctx context.Context, id string) (RailSession, e
 }
 
 const getSettlementCycle = `-- name: GetSettlementCycle :one
-SELECT id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at FROM settlement_cycles WHERE business_date = $1 AND currency = $2
+SELECT id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at, checked_at FROM settlement_cycles WHERE business_date = $1 AND currency = $2
 `
 
 type GetSettlementCycleParams struct {
@@ -209,16 +247,24 @@ func (q *Queries) GetSettlementCycle(ctx context.Context, arg GetSettlementCycle
 		&i.NetPositionMinor,
 		&i.Status,
 		&i.ClosedAt,
+		&i.CheckedAt,
 	)
 	return i, err
 }
 
 const listSettlementCycles = `-- name: ListSettlementCycles :many
-SELECT id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at FROM settlement_cycles ORDER BY business_date DESC, currency LIMIT $1
+SELECT id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at, checked_at FROM settlement_cycles
+WHERE closed_at >= $1
+ORDER BY business_date DESC, currency LIMIT $2
 `
 
-func (q *Queries) ListSettlementCycles(ctx context.Context, limit int32) ([]SettlementCycle, error) {
-	rows, err := q.db.Query(ctx, listSettlementCycles, limit)
+type ListSettlementCyclesParams struct {
+	ClosedSince pgtype.Timestamptz
+	RowLimit    int32
+}
+
+func (q *Queries) ListSettlementCycles(ctx context.Context, arg ListSettlementCyclesParams) ([]SettlementCycle, error) {
+	rows, err := q.db.Query(ctx, listSettlementCycles, arg.ClosedSince, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -235,54 +281,7 @@ func (q *Queries) ListSettlementCycles(ctx context.Context, limit int32) ([]Sett
 			&i.NetPositionMinor,
 			&i.Status,
 			&i.ClosedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const railInstructionsForDay = `-- name: RailInstructionsForDay :many
-SELECT i.id, i.session_id, i.direction, i.instruction_id, i.reference_number, i.account_id, i.destination_account, i.amount_minor, i.currency, i.status, i.rail_ref, i.code, i.detail, i.created_at, i.updated_at FROM rail_instructions i
-JOIN rail_sessions s ON s.id = i.session_id
-WHERE s.business_date = $1 AND i.currency = $2
-ORDER BY i.created_at, i.id
-`
-
-type RailInstructionsForDayParams struct {
-	BusinessDate pgtype.Date
-	Currency     string
-}
-
-func (q *Queries) RailInstructionsForDay(ctx context.Context, arg RailInstructionsForDayParams) ([]RailInstruction, error) {
-	rows, err := q.db.Query(ctx, railInstructionsForDay, arg.BusinessDate, arg.Currency)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RailInstruction
-	for rows.Next() {
-		var i RailInstruction
-		if err := rows.Scan(
-			&i.ID,
-			&i.SessionID,
-			&i.Direction,
-			&i.InstructionID,
-			&i.ReferenceNumber,
-			&i.AccountID,
-			&i.DestinationAccount,
-			&i.AmountMinor,
-			&i.Currency,
-			&i.Status,
-			&i.RailRef,
-			&i.Code,
-			&i.Detail,
-			&i.CreatedAt,
-			&i.UpdatedAt,
+			&i.CheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -334,6 +333,34 @@ func (q *Queries) RailInstructionsForSession(ctx context.Context, sessionID stri
 	return items, nil
 }
 
+const recheckCycle = `-- name: RecheckCycle :one
+UPDATE settlement_cycles c
+SET inbound_minor = t.inbound, outbound_minor = t.outbound, net_position_minor = t.inbound - t.outbound,
+    closed_at = CASE WHEN (c.inbound_minor, c.outbound_minor) = (t.inbound, t.outbound)
+                     THEN c.closed_at ELSE now() END,
+    checked_at = now()
+FROM (SELECT COALESCE(SUM(inbound_minor), 0)::bigint AS inbound,
+             COALESCE(SUM(outbound_minor), 0)::bigint AS outbound
+      FROM settlement_totals st
+      WHERE st.business_date = $1::date AND st.currency = $2) t
+WHERE c.business_date = $1::date AND c.currency = $2
+RETURNING (c.closed_at = c.checked_at)::boolean AS changed
+`
+
+type RecheckCycleParams struct {
+	BusinessDate pgtype.Date
+	Currency     string
+}
+
+// Closes a cycle again if its instructions no longer add up to it. An
+// unchanged cycle keeps its closing time.
+func (q *Queries) RecheckCycle(ctx context.Context, arg RecheckCycleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, recheckCycle, arg.BusinessDate, arg.Currency)
+	var changed bool
+	err := row.Scan(&changed)
+	return changed, err
+}
+
 const saveNameEnquiry = `-- name: SaveNameEnquiry :exec
 INSERT INTO name_enquiries (transfer_id, enquiry_ref)
 VALUES ($1, $2)
@@ -348,6 +375,44 @@ type SaveNameEnquiryParams struct {
 func (q *Queries) SaveNameEnquiry(ctx context.Context, arg SaveNameEnquiryParams) error {
 	_, err := q.db.Exec(ctx, saveNameEnquiry, arg.TransferID, arg.EnquiryRef)
 	return err
+}
+
+const touchedCycles = `-- name: TouchedCycles :many
+SELECT c.business_date, c.currency FROM settlement_cycles c
+WHERE c.business_date < (now() AT TIME ZONE 'UTC')::date
+  AND EXISTS (
+    SELECT 1 FROM rail_sessions s
+    JOIN rail_instructions i ON i.session_id = s.id
+    WHERE s.business_date = c.business_date AND i.currency = c.currency
+      AND i.updated_at > c.checked_at - interval '1 hour')
+ORDER BY c.business_date, c.currency
+`
+
+type TouchedCyclesRow struct {
+	BusinessDate pgtype.Date
+	Currency     string
+}
+
+// Closed cycles of past days with an instruction written since they were last
+// checked. The hour covers a write that was still uncommitted at that check.
+func (q *Queries) TouchedCycles(ctx context.Context) ([]TouchedCyclesRow, error) {
+	rows, err := q.db.Query(ctx, touchedCycles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TouchedCyclesRow
+	for rows.Next() {
+		var i TouchedCyclesRow
+		if err := rows.Scan(&i.BusinessDate, &i.Currency); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateRailInstruction = `-- name: UpdateRailInstruction :exec
@@ -377,47 +442,4 @@ func (q *Queries) UpdateRailInstruction(ctx context.Context, arg UpdateRailInstr
 		arg.ID,
 	)
 	return err
-}
-
-const upsertSettlementCycle = `-- name: UpsertSettlementCycle :one
-INSERT INTO settlement_cycles (id, business_date, currency, inbound_minor, outbound_minor, net_position_minor)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (business_date, currency) DO UPDATE
-SET inbound_minor = EXCLUDED.inbound_minor,
-    outbound_minor = EXCLUDED.outbound_minor,
-    net_position_minor = EXCLUDED.net_position_minor,
-    closed_at = now()
-RETURNING id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, status, closed_at
-`
-
-type UpsertSettlementCycleParams struct {
-	ID               string
-	BusinessDate     pgtype.Date
-	Currency         string
-	InboundMinor     int64
-	OutboundMinor    int64
-	NetPositionMinor int64
-}
-
-func (q *Queries) UpsertSettlementCycle(ctx context.Context, arg UpsertSettlementCycleParams) (SettlementCycle, error) {
-	row := q.db.QueryRow(ctx, upsertSettlementCycle,
-		arg.ID,
-		arg.BusinessDate,
-		arg.Currency,
-		arg.InboundMinor,
-		arg.OutboundMinor,
-		arg.NetPositionMinor,
-	)
-	var i SettlementCycle
-	err := row.Scan(
-		&i.ID,
-		&i.BusinessDate,
-		&i.Currency,
-		&i.InboundMinor,
-		&i.OutboundMinor,
-		&i.NetPositionMinor,
-		&i.Status,
-		&i.ClosedAt,
-	)
-	return i, err
 }
