@@ -246,13 +246,13 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `WebhookDeadLetter` | any delivery reaches dead letter | warning |
 | `HoldLeak` | `echo_holds_expired_total` rising faster than expected | warning |
 
-**As built.** `deploy/alerts/payments.yml` has eight: `LedgerIntegrityBreak`,
-`BalanceDerivationSlow`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
+**As built.** `deploy/alerts/payments.yml` has nine: `LedgerIntegrityBreak`,
+`BalanceDerivationSlow`, `CoreRejected`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
 `SagaUncaptured` (all three on
 `echo_transfer_saga_oldest_seconds`), `WebhookDeadLetters` and
 `NotificationDeadLetters`. The others above, and the burn-rate alerts below, are not
-built. `CoreRejected` could be written today, since its metric exists; the rest need a
-metric first.
+built; they need a metric first. Tests in `internal/platform/boundaries` and `internal/platform/telemetry`
+check that each metric an alert reads is declared and served.
 
 ### SLO burn-rate alerting
 
@@ -291,9 +291,9 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `webhook-dead-letter.md`
 - `postgres-failover.md`
 
-**As built.** `unknown-outcome.md`, `posting-rejected.md`, `rail-unknown.md` and
-`postgres-failover.md` are not written; `saga-stuck.md` covers a transfer whose outcome
-is unknown.
+**As built.** All of these are written. `unknown-outcome.md` is the way in when something
+is unknown and nobody knows what; it leads to the others. `posting-rejected.md` ends in
+an escalation, because no command yet reopens a frozen account or reverses a movement.
 
 ---
 
