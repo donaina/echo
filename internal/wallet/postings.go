@@ -101,6 +101,9 @@ func enqueueReversal(ctx context.Context, q *walletdb.Queries, reversal ledger.T
 	if err != nil {
 		return err
 	}
+	if original.Status == "canceled" {
+		return nil // the core never booked it
+	}
 	account, err := q.GetAccount(ctx, original.AccountID)
 	if err != nil {
 		return err
@@ -249,9 +252,7 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 			if err != nil || n == 0 {
 				return err
 			}
-			return q.UpdateAccountStatus(ctx, walletdb.UpdateAccountStatusParams{
-				ID: p.AccountID, Status: string(ledger.StatusFrozen),
-			})
+			return q.FreezeAccount(ctx, p.AccountID)
 		})
 		if err != nil {
 			log.ErrorContext(ctx, "record rejection and freeze the account", "err", err)

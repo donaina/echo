@@ -292,8 +292,8 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `postgres-failover.md`
 
 **As built.** All of these are written. `unknown-outcome.md` is the way in when something
-is unknown and nobody knows what; it leads to the others. `posting-rejected.md` ends in
-an escalation, because no command yet reopens a frozen account or reverses a movement.
+is unknown and nobody knows what; it leads to the others. `posting-rejected.md` still
+ends in an escalation for a transfer to or from another bank that the core never books.
 
 ---
 

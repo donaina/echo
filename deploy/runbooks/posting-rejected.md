@@ -21,8 +21,10 @@ ORDER BY p.updated_at DESC LIMIT 20;
 using the posting's `value_date`.
 
 **What the customer sees.** A frozen account refuses everything that takes money
-out, with `account_frozen`. It still receives money, and a transfer already sent
-to another bank still completes.
+out, with `account_frozen`. Funding and transfers from other Echo wallets still
+arrive, and a transfer already sent to another bank still completes. **Money sent
+from another bank does not reach the customer:** it goes to the suspense account,
+and no command moves it from there. Tell the ledger owner about any that arrives.
 
 **What to do.**
 1. **Look at how many there are.** Many accounts refused with the same reason is
@@ -33,18 +35,37 @@ to another bank still completes.
    wrong.
    - **The core is wrong** (account blocked or closed there, a limit): they fix
      the cause and book the movement by hand under the same reference. Echo
-     will not send it again.
+     will not send it again. Then settle it as `booked`.
    - **The account mapping is wrong**: correct it for future postings with
      `POST /v1/accounts/{id}/mapping`. This one still has to be booked by hand,
-     against the right account.
-   - **The movement should not have happened**: it needs a reversal in Echo's
-     ledger. Escalate, as below.
-4. Resolve the break with a `note` and the core's booking as `evidence`:
+     against the right account. Then settle it as `booked`.
+   - **The movement should not have happened**: settle it as `reverse`. That is
+     only for a funding or a withdrawal inside Echo. Before reversing a
+     withdrawal, make sure the money was never paid out.
+4. Settle it, as below. The answer's `account_status` says whether the account
+   reopened; it stays `frozen` while another refused posting is left on it.
+5. Run reconciliation for the posting's `value_date`, as above. It must open no
+   new break for the reference. Echo cannot see the amount the core booked until
+   this run, so do not skip it.
+6. Resolve the break with a `note` and the core's booking as `evidence`:
    `POST /v1/recon/breaks/{id}/resolve`.
 
-**What cannot be done yet.** No operator command reopens a frozen account,
-reverses a movement, or sends a refused posting again. Escalate these to the
-ledger owner. The account stays frozen until such a command exists.
+**Settling a refused posting.** Needs `posting:settle`, and never your own
+account. Send `POST /v1/commands/posting/settle-refused` with
+`reference_number`, `outcome`, `reason` and `evidence`.
+- **`booked`** takes one operator. Echo asks the core, and changes nothing unless
+  the core says it has the posting. `conflict` means the core still refuses it:
+  once it is booked, send the command again with a new `Idempotency-Key`.
+  `dependency_unavailable` means the core did not say, so try again.
+- **`reverse`** takes two. The first gets back an `id`. The second reads it with
+  `GET /v1/commands/posting/settle-refused/{id}`, then sends
+  `POST .../{id}/approve` with a `reason`. `overtaken` means the core booked it
+  meanwhile, and nothing was reversed. `insufficient_funds` means the customer
+  has spent the money: escalate.
+
+**What cannot be done.** A transfer to or from another bank that the core will
+never book cannot be reversed here, because the switch has moved the money.
+Escalate it to the ledger owner; the account stays frozen.
 
 **What not to do.** Do not set the account back to `active` or the posting back
 to `pending` in the database: nothing would record who did it or why, and the
@@ -59,4 +80,5 @@ in the ledger, the break is `resolved` with evidence, and the alert is quiet.
 account is affected.
 
 **Exercised** 2026-12-25 on the local test stack, against a fake core that refused a
-posting. Not yet against a real core.
+posting: `booked` before and after the core booked it, and `reverse` with two
+operators. Not yet against a real core.

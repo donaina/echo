@@ -65,7 +65,9 @@ reconciliation makes it trustworthy.
 - **A rejection freezes the account.** The ledger has money the core refused, so
   the account stops moving at once; the next reconciliation run opens the break
   against the reference. The freeze is the immediate safety, the break is the
-  case file.
+  case file. `posting.settleRefused` ends it: the core says it has booked the movement
+  after all, or two operators reverse it
+  ([ADR 0013](../adr/0013-settle-a-refused-posting-by-command.md)).
 - **Every run opens a break for a posting the core refused or never answered.** A
   `rejected` or `resolved-rejected` posting is a `posting-rejected` break, critical,
   in every run whatever its amount, so the intraday run raises it within the hour.
@@ -81,7 +83,8 @@ reconciliation makes it trustworthy.
   cannot place reads the postings again, because one may have been made meanwhile.
 - **A posting is claimed for five minutes.** Several wallets can run, and only the
   one holding the claim sends it. It starts no call in the second half of the claim,
-  and an answer from the core is never replaced by a later one. A wallet that stops
+  and an answer from the core is never replaced by a later one, except a refusal, by
+  that command. A wallet that stops
   with claimed postings leaves them for that long.
 - **Reconciliation reads postings, not entries.** Postings are what the platform
   asked the core to book, which is exactly what the statement answers. Reading

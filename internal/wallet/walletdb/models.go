@@ -109,6 +109,20 @@ type Posting struct {
 	ReversesReference *string
 }
 
+type PostingSettlement struct {
+	ID            string
+	PostingID     string
+	Outcome       string
+	Reason        string
+	Evidence      string
+	Status        string
+	ProposedBy    string
+	ApprovedBy    *string
+	TransactionID *string
+	CreatedAt     pgtype.Timestamptz
+	ClosedAt      pgtype.Timestamptz
+}
+
 type RailCredit struct {
 	InstructionID string
 	TransactionID string

@@ -59,6 +59,7 @@ What this makes easy, what it makes hard, and what we will have to live with.
 | [0010](0010-threat-model.md) | Threat model for the pilot | Accepted |
 | [0011](0011-capture-on-applied.md) | An outbound transfer's hold is captured only when the rail applies it | Accepted |
 | [0012](0012-settle-an-unknown-transfer-by-command.md) | Two operators can settle a transfer the switch cannot explain | Accepted |
+| [0013](0013-settle-a-refused-posting-by-command.md) | Operators can settle a posting the core refused, and reopen the account | Accepted |
 
 ## When to write one
 

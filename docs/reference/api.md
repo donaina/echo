@@ -324,11 +324,14 @@ signatures are `Webhook-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." 
 | POST | `/transfer/settle-unknown` | `transfer:settle` | Propose what happened to an unknown transfer |
 | GET | `/transfer/settle-unknown/{id}` | `transfer:settle` | Read a proposal before approving it |
 | POST | `/transfer/settle-unknown/{id}/approve` | `transfer:settle`, another person | Approve it |
+| POST | `/posting/settle-refused` | `posting:settle` | Settle a refused posting as booked, or propose its reversal |
+| GET | `/posting/settle-refused/{id}` | `posting:settle` | Read a proposal before approving it |
+| POST | `/posting/settle-refused/{id}/approve` | `posting:settle`, another person | Approve the reversal |
 
 Every command requires `command_id` (an idempotency key) and a `reason`. The actor is
 taken from the authenticated service identity, never from the body.
 
-**Built (Stage 9).** Routed by the gateway with `command:execute`, except `settle-unknown`:
+**Built (Stage 9).** Routed by the gateway with `command:execute`, except the two `settle` commands:
 
 - `place-hold-for-review` takes a review hold: it reduces available balance, never
   expires, cannot be captured by any automatic path, and is released only by the
@@ -346,6 +349,16 @@ taken from the authenticated service identity, never from the body.
   refused with `conflict` if the transfer is not `resolving`, `settlement_cycle_open` if
   a refusal comes before the session's day has ended, and `dependency_unavailable` if
   the switch cannot be reached.
+- `posting/settle-refused` (ADR 0013) takes `reference_number`, `outcome` (`booked` or
+  `reverse`), `reason` and `evidence`. `booked` asks the core and answers `settled` only
+  if the core says it has the posting. `reverse` answers `open` and changes nothing until
+  a different operator approves it with a `reason`; the core is asked again, and the
+  answer is `settled` with a `reversal_id`, or `overtaken` when the core has booked it.
+  `account_status` says whether the account reopened: it stays `frozen` while another
+  refused posting is left. It is refused with `conflict` if the posting is not refused or
+  the core still refuses it, `validation_failed` for a reversal of money the switch moved,
+  `insufficient_funds` if the customer no longer has it, and `dependency_unavailable` if
+  the core does not give an answer.
 
 ### Feed (`/v1/feed`)
 
@@ -431,6 +444,8 @@ Response:
 `status` is `posted`, `rejected` or `unknown`. A `rejected` response carries a
 `code` and a `detail`. An `unknown` response must be followed by an enquiry on
 `reference_number`; the core must never apply the same `idempotency_key` twice.
+An enquiry on a refused reference answers `rejected`, and `posted` once the core's own
+staff have booked it under that reference; settling a refused posting depends on both.
 
 An outbound transfer is a `withdraw-wallet`. A `reversal` also carries
 `reverses_reference`, the `reference_number` of the operation it undoes, and that

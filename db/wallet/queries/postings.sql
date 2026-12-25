@@ -45,7 +45,7 @@ WHERE id = $1;
 
 -- name: MarkRejected :execrows
 -- An answer from the core is final: here and below, a worker that lost its
--- claim cannot replace one.
+-- claim cannot replace one. Only SettleRefusedPosting can.
 UPDATE postings
 SET status = sqlc.arg(new_status), core_ref = sqlc.arg(core_ref), last_error = sqlc.arg(last_error),
     updated_at = now()
@@ -79,8 +79,9 @@ SET status = sqlc.arg(new_status), core_ref = NULLIF(sqlc.arg(core_ref)::text, '
 WHERE id = sqlc.arg(id)
   AND status IN ('pending', 'unknown', 'blocked');
 
--- name: UpdateAccountStatus :exec
-UPDATE accounts SET status = $2, updated_at = now(), version = version + 1 WHERE id = $1;
+-- name: FreezeAccount :exec
+UPDATE accounts SET status = 'frozen', updated_at = now(), version = version + 1
+WHERE id = $1 AND status = 'active';
 
 -- name: PostingsBetween :many
 SELECT * FROM postings
