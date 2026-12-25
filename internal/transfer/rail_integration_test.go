@@ -369,3 +369,85 @@ func TestADayThatChangesIsClosedAgain(t *testing.T) {
 		}
 	}
 }
+
+// TestADayIsClosedAtItsCutOff, once, when its last session has ended: with what
+// moved in each currency, or with nothing if nothing did.
+func TestADayIsClosedAtItsCutOff(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	today := now.Truncate(24 * time.Hour)
+	day := func(ago int) time.Time { return today.AddDate(0, 0, -ago) }
+	for _, s := range []struct {
+		id     string
+		day    time.Time
+		cutoff time.Time
+	}{
+		{"busy", day(3), day(2)}, {"quiet", day(2), day(1)}, {"by-hand", day(4), day(3)},
+		{"early", day(1), day(1).Add(time.Hour)}, {"late", day(1), now.Add(time.Hour)}, // still open
+	} {
+		if _, err := f.store.EnsureSession(ctx, s.id, s.day, s.day, s.cutoff); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ins := range []transfer.RailInstruction{
+		{ID: "in", SessionID: "busy", Direction: "inbound", AmountMinor: 900, Currency: "NGN", Status: "applied"},
+		{ID: "out", SessionID: "busy", Direction: "outbound", AmountMinor: 200, Currency: "NGN", Status: "applied"},
+		{ID: "refused", SessionID: "busy", Direction: "outbound", AmountMinor: 50, Currency: "NGN", Status: "rejected"},
+		{ID: "usd", SessionID: "busy", Direction: "inbound", AmountMinor: 7, Currency: "USD", Status: "applied"},
+	} {
+		ins.InstructionID = ins.ID
+		if _, _, err := f.store.RecordInstruction(ctx, ins); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byHand, err := f.store.SettleCycle(ctx, day(4), "NGN")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []int{3, 0} { // busy twice and quiet, then nothing left
+		if closed, err := f.store.CloseDueCycles(ctx); err != nil || len(closed) != want {
+			t.Fatalf("closed %v, %v; want %d", closed, err, want)
+		}
+	}
+	for _, want := range []struct {
+		day      time.Time
+		currency string
+		net      int64
+	}{{day(3), "NGN", 700}, {day(3), "USD", 7}, {day(2), "NGN", 0}} {
+		if got, err := f.store.Cycle(ctx, want.day, want.currency); err != nil || got.NetPositionMinor != want.net {
+			t.Errorf("%s %s closed at %d, %v; want %d", want.day.Format(time.DateOnly), want.currency, got.NetPositionMinor, err, want.net)
+		}
+	}
+	if _, err := f.store.Cycle(ctx, day(1), "NGN"); err == nil {
+		t.Error("closed a day with a session still open")
+	}
+	if got, err := f.store.Cycle(ctx, day(4), "NGN"); err != nil || !got.ClosedAt.Equal(byHand.ClosedAt) {
+		t.Errorf("the operator's closing moved from %s to %s, %v", byHand.ClosedAt, got.ClosedAt, err)
+	}
+}
+
+// TestAQuietDayIsClosedToo: nobody sent or announced anything, so only the
+// watcher knows the day exists.
+func TestAQuietDayIsClosedToo(t *testing.T) {
+	f := newFixture(t)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// A cut-off at midnight this morning: the day is over as it opens.
+		f.store.WatchCycles(ctx, transfer.NewCalendar(f.store, 0, 0, nil), discard(), 10*time.Millisecond)
+	}()
+	defer func() { stop(); <-done }()
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if c, err := f.store.Cycle(ctx, day, "NGN"); err == nil {
+			if c.NetPositionMinor != 0 {
+				t.Fatalf("net = %d on a day nothing moved", c.NetPositionMinor)
+			}
+			return
+		}
+	}
+	t.Fatal("the day was never closed")
+}

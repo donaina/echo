@@ -63,6 +63,24 @@ SET inbound_minor = EXCLUDED.inbound_minor,
     closed_at = now(), checked_at = now()
 RETURNING *;
 
+-- name: DueCycles :many
+-- Days whose last session is past its cut-off and whose position is not closed,
+-- in every currency that moved and always in the platform's own: a day on
+-- which nothing moved is a claim to check too.
+WITH ended AS (
+    SELECT business_date FROM rail_sessions
+    GROUP BY business_date HAVING max(cutoff_at) <= now()
+), positions AS (
+    SELECT business_date, sqlc.arg(currency)::text AS currency FROM ended
+    UNION
+    SELECT business_date, currency FROM settlement_totals WHERE business_date IN (SELECT business_date FROM ended)
+)
+SELECT p.business_date::date AS business_date, p.currency::text AS currency FROM positions p
+WHERE NOT EXISTS (
+    SELECT 1 FROM settlement_cycles c
+    WHERE c.business_date = p.business_date AND c.currency = p.currency)
+ORDER BY 1, 2;
+
 -- name: TouchedCycles :many
 -- Closed cycles of past days with an instruction written since they were last
 -- checked. The hour covers a write that was still uncommitted at that check.

@@ -204,7 +204,7 @@ func (a *RailAPI) Settle(w http.ResponseWriter, r *http.Request) {
 	}
 	currency := req.Currency
 	if currency == "" {
-		currency = "NGN"
+		currency = SettlementCurrency
 	}
 	cycle, err := a.store.SettleCycle(r.Context(), day, currency)
 	if err != nil {
@@ -223,7 +223,7 @@ func (a *RailAPI) Settlement(w http.ResponseWriter, r *http.Request) {
 	}
 	currency := r.URL.Query().Get("currency")
 	if currency == "" {
-		currency = "NGN"
+		currency = SettlementCurrency
 	}
 	cycle, err := a.store.Cycle(r.Context(), day, currency)
 	if err != nil {

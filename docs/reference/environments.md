@@ -70,7 +70,8 @@ reference patterns to "lose". Reconciliation itself is configured by
 The rail is configured on the transfer service: `RAIL_MODE` is `sim` (the simulator,
 the local default) or `stub`; `RAIL_INBOUND_TOKEN` is the switch's credential and has
 no default; `RAIL_OPEN_HOUR_UTC` and `RAIL_CUTOFF_HOUR_UTC` bound the session
-(`0` and `24` in the local stack, so it is always open); `RAIL_HOLIDAYS` lists
+(`0` and `24` in the local stack, so it is always open), and the day's settlement is
+closed at the cut-off; `RAIL_HOLIDAYS` lists
 `YYYY-MM-DD` days with no session; `RAIL_BANK_CODE` is the destination bank the
 simulator accepts. `RAIL_SIM_JOURNAL` is a file where the simulator remembers what it
 did, so that it survives a crash of the service it runs in, and `RAIL_SIM_DELAY` is how
