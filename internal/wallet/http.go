@@ -27,11 +27,14 @@ func NewHandler(svc *Service, verifier *caller.Verifier, idem *idempotency.Middl
 		return guard(next)
 	}
 	mux.Handle("POST /wallets", guard(http.HandlerFunc(h.create)))
-	// The back office's commands. They move no money and every one is
-	// audited; the review hold still takes the account lock like a saga hold.
+	// The back office's commands, every one audited. Only settling a refused
+	// posting can move money, and only to undo what the core refused.
 	mux.Handle("POST /commands/transfer/place-hold-for-review", money(http.HandlerFunc(h.placeReviewHold)))
 	mux.Handle("POST /commands/transfer/release-review-hold", money(http.HandlerFunc(h.releaseReviewHold)))
 	mux.Handle("POST /commands/statement/request", money(http.HandlerFunc(h.requestStatement)))
+	mux.Handle("POST /commands/posting/settle-refused", money(http.HandlerFunc(h.settleRefused)))
+	mux.Handle("GET /commands/posting/settle-refused/{id}", guard(http.HandlerFunc(h.refusedSettlement)))
+	mux.Handle("POST /commands/posting/settle-refused/{id}/approve", money(http.HandlerFunc(h.approveRefused)))
 	mux.Handle("GET /statements/{id}", guard(http.HandlerFunc(h.getStatement)))
 	mux.Handle("POST /wallets/{id}/fund", money(http.HandlerFunc(h.fund)))
 	mux.Handle("POST /wallets/{id}/withdraw", money(http.HandlerFunc(h.withdraw)))
@@ -327,6 +330,62 @@ func statementBody(s Statement) map[string]any {
 		"id": s.ID, "account_id": s.AccountID, "status": s.Status,
 		"from": s.From.Format("2006-01-02"), "to": s.To.AddDate(0, 0, -1).Format("2006-01-02"),
 		"totals": s.Totals,
+	}
+}
+
+type settleRefusedRequest struct {
+	Reference string `json:"reference_number"`
+	Outcome   string `json:"outcome"`
+	Reason    string `json:"reason"`
+	Evidence  string `json:"evidence"`
+}
+
+func (h *handler) settleRefused(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[settleRefusedRequest](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	out, err := h.svc.SettleRefused(r.Context(), actor(r), SettleRefusedCommand(req))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, settlementBody(out))
+}
+
+func (h *handler) refusedSettlement(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.RefusedSettlement(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settlementBody(out))
+}
+
+func (h *handler) approveRefused(w http.ResponseWriter, r *http.Request) {
+	req, err := decode[struct {
+		Reason string `json:"reason"`
+	}](w, r)
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	out, err := h.svc.ApproveRefused(r.Context(), actor(r), r.PathValue("id"), req.Reason, correlation(r))
+	if err != nil {
+		apperr.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settlementBody(out))
+}
+
+func settlementBody(s RefusedSettlement) map[string]any {
+	return map[string]any{
+		"id": s.ID, "reference_number": s.Reference, "account_id": s.AccountID,
+		"operation_type": s.OperationType, "amount_minor": s.AmountMinor, "currency": s.Currency,
+		"outcome": s.Outcome, "reason": s.Reason, "evidence": s.Evidence, "status": s.Status,
+		"proposed_by": s.ProposedBy, "approved_by": s.ApprovedBy,
+		"reversal_id": s.ReversalID, "account_status": s.AccountStatus, "created_at": s.CreatedAt,
 	}
 }
 

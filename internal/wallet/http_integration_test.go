@@ -50,6 +50,13 @@ func transferFor(subject string) caller.Identity {
 
 func setupHTTP(t *testing.T) (*httptest.Server, *wallet.Store, *pgxpool.Pool) {
 	t.Helper()
+	store, pool := setup(t)
+	return serve(t, wallet.NewService(store), pool), store, pool
+}
+
+// serve runs the wallet's handler over svc.
+func serve(t *testing.T, svc *wallet.Service, pool *pgxpool.Pool) *httptest.Server {
+	t.Helper()
 	keysOnce.Do(func() {
 		gwPub, gwPriv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -68,11 +75,10 @@ func setupHTTP(t *testing.T) (*httptest.Server, *wallet.Store, *pgxpool.Pool) {
 		})
 	})
 
-	store, pool := setup(t)
 	idem := idempotency.NewMiddleware(idempotency.NewStore(pool), nil)
-	srv := httptest.NewServer(wallet.NewHandler(wallet.NewService(store), verifier, idem))
+	srv := httptest.NewServer(wallet.NewHandler(svc, verifier, idem))
 	t.Cleanup(srv.Close)
-	return srv, store, pool
+	return srv
 }
 
 // call sends a request as the gateway acting for a customer.

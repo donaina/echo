@@ -132,76 +132,92 @@ func (s *Store) Reverse(ctx context.Context, actor Actor, originalID, correlatio
 	}
 
 	var out ledger.Transaction
-	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
-		q := s.q.WithTx(db)
-
-		row, err := q.GetTransactionForUpdate(ctx, originalID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.New(apperr.TransactionNotFound, "no transaction with that id")
-		}
-		if err != nil {
-			return err
-		}
-		entries, err := q.GetTransactionEntries(ctx, originalID)
-		if err != nil {
-			return err
-		}
-
-		// A reversal writes entries, so it takes the same account locks a
-		// movement takes, in the same order. Without this, a reversal could
-		// slip a debit in behind another movement's balance check.
-		ids := make([]string, 0, len(entries))
-		for _, e := range entries {
-			ids = append(ids, e.AccountID)
-		}
-		slices.Sort(ids)
-		for _, id := range slices.Compact(ids) {
-			acc, err := q.LockAccount(ctx, id)
-			if err != nil {
-				return err
-			}
-			if err := Authorize(actor, accountFromRow(acc), NeedInternal); err != nil {
-				return err
-			}
-		}
-
-		metadata, err := json.Marshal(map[string]string{"reason": reason})
-		if err != nil {
-			return err
-		}
-		reversal, err := ledger.BuildReversal(
-			transactionFromRow(row, entries),
-			ledger.NewTransaction{
-				OccurredAt:    at,
-				ValueDate:     at,
-				CorrelationID: correlationID,
-				CreatedBy:     by,
-				Metadata:      metadata,
+	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) (err error) {
+		out, err = reverseIn(ctx, s.q.WithTx(db), originalID, by, correlationID, reason, at,
+			func(locked map[string]ledger.Account) error {
+				for _, acc := range locked {
+					if err := Authorize(actor, acc, NeedInternal); err != nil {
+						return err
+					}
+				}
+				return nil
 			})
-		if err != nil {
-			return err
-		}
-
-		if err := postWith(ctx, q, reversal); err != nil {
-			return err
-		}
-		if err := enqueueReversal(ctx, q, reversal, originalID); err != nil {
-			return err
-		}
-		n, err := q.MarkTransactionReversed(ctx, originalID)
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return apperr.New(apperr.Conflict, "transaction is no longer posted")
-		}
-		out = reversal
-		return nil
+		return err
 	})
 	if err != nil {
 		return ledger.Transaction{}, mapError(err)
 	}
 	return out, nil
+}
+
+// reverseIn writes the reversal in the caller's transaction. allow decides,
+// with every account locked, whether it may be written.
+func reverseIn(ctx context.Context, q *walletdb.Queries, originalID, by, correlationID, reason string, at time.Time,
+	allow func(locked map[string]ledger.Account) error) (ledger.Transaction, error) {
+	none := ledger.Transaction{}
+	row, err := q.GetTransactionForUpdate(ctx, originalID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, apperr.New(apperr.TransactionNotFound, "no transaction with that id")
+	}
+	if err != nil {
+		return none, err
+	}
+	entries, err := q.GetTransactionEntries(ctx, originalID)
+	if err != nil {
+		return none, err
+	}
+
+	// A reversal writes entries, so it takes the same account locks a
+	// movement takes, in the same order. Without this, a reversal could
+	// slip a debit in behind another movement's balance check.
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.AccountID)
+	}
+	slices.Sort(ids)
+	locked := make(map[string]ledger.Account, len(ids))
+	for _, id := range slices.Compact(ids) {
+		acc, err := q.LockAccount(ctx, id)
+		if err != nil {
+			return none, err
+		}
+		locked[id] = accountFromRow(acc)
+	}
+	if err := allow(locked); err != nil {
+		return none, err
+	}
+
+	metadata, err := json.Marshal(map[string]string{"reason": reason})
+	if err != nil {
+		return none, err
+	}
+	reversal, err := ledger.BuildReversal(
+		transactionFromRow(row, entries),
+		ledger.NewTransaction{
+			OccurredAt:    at,
+			ValueDate:     at,
+			CorrelationID: correlationID,
+			CreatedBy:     by,
+			Metadata:      metadata,
+		})
+	if err != nil {
+		return none, err
+	}
+
+	if err := postWith(ctx, q, reversal); err != nil {
+		return none, err
+	}
+	if err := enqueueReversal(ctx, q, reversal, originalID); err != nil {
+		return none, err
+	}
+	n, err := q.MarkTransactionReversed(ctx, originalID)
+	if err != nil {
+		return none, err
+	}
+	if n != 1 {
+		return none, apperr.New(apperr.Conflict, "transaction is no longer posted")
+	}
+	return reversal, nil
 }
 
 func accountFromRow(a walletdb.Account) ledger.Account {

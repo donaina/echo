@@ -113,13 +113,16 @@ func New(cfg Config) *Gateway {
 
 	// The back-office feed (seam C, outbound): a projection, allowed to lag,
 	// read with the operator/partner read scope.
-	// The back office's commands (seam C, inbound). Five commands, every one
+	// The back office's commands (seam C, inbound). Six commands, every one
 	// attributed and idempotent by its command id. Settling an unknown transfer
-	// takes two operators, and its own scope (ADR 0012).
+	// (ADR 0012) or a refused posting (ADR 0013) has its own scope.
 	g.authed("POST /v1/commands/transfer/place-hold-for-review", cfg.Wallet, "/commands/transfer/place-hold-for-review", "default", []string{"command:execute"})
 	g.authed("POST /v1/commands/transfer/release-review-hold", cfg.Wallet, "/commands/transfer/release-review-hold", "default", []string{"command:execute"})
 	g.authed("POST /v1/commands/statement/request", cfg.Wallet, "/commands/statement/request", "default", []string{"command:execute"})
 	g.authed("GET /v1/statements/{id}", cfg.Wallet, "/statements/{id}", "default", []string{"command:execute"})
+	g.authed("POST /v1/commands/posting/settle-refused", cfg.Wallet, "/commands/posting/settle-refused", "default", []string{"posting:settle"})
+	g.authed("GET /v1/commands/posting/settle-refused/{id}", cfg.Wallet, "/commands/posting/settle-refused/{id}", "default", []string{"posting:settle"})
+	g.authed("POST /v1/commands/posting/settle-refused/{id}/approve", cfg.Wallet, "/commands/posting/settle-refused/{id}/approve", "default", []string{"posting:settle"})
 	g.authed("POST /v1/commands/transfer/settle-unknown", cfg.Transfer, "/commands/transfer/settle-unknown", "default", []string{"transfer:settle"})
 	g.authed("GET /v1/commands/transfer/settle-unknown/{id}", cfg.Transfer, "/commands/transfer/settle-unknown/{id}", "default", []string{"transfer:settle"})
 	g.authed("POST /v1/commands/transfer/settle-unknown/{id}/approve", cfg.Transfer, "/commands/transfer/settle-unknown/{id}/approve", "default", []string{"transfer:settle"})

@@ -9,8 +9,8 @@ Built from scratch. Not forked, not vendored. The design is informed by the
 written down.
 
 > **Status: Stages 0–9 (code).** Everything through the rail, plus the back-office
-> hub: an event feed projection, five commands (review hold, release, dispute,
-> statement, settle an unknown transfer) with audit, and a recorded threat model. The pilot's process work — pen
+> hub: an event feed projection, six commands (review hold, release, dispute,
+> statement, settle an unknown transfer, settle a refused posting) with audit, and a recorded threat model. The pilot's process work — pen
 > test, restore drill, go/no-go — is named in Stage 9 and is not code.
 >
 > **Everything is reached through the gateway on 8080.** The wallet and transfer

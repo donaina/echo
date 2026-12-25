@@ -139,6 +139,7 @@ func run() error {
 	default:
 		return fmt.Errorf("CORE_MODE must be mock or http, got %q", coreMode)
 	}
+	svc.WithCore(poster)
 	posterWorker := wallet.NewPostingWorker(store, poster, logger)
 	go posterWorker.Run(ctx)
 	idemStore := idempotency.NewStore(pool)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/donaina/echo/internal/ledger"
 	apperr "github.com/donaina/echo/internal/platform/errors"
+	"github.com/donaina/echo/internal/wallet/posting"
 )
 
 // Tenant is the single tenant this release serves (ADR 0007). When the
@@ -27,6 +28,13 @@ const (
 // about HTTP, so every way into the service gets the same validation.
 type Service struct {
 	store *Store
+	core  posting.Poster
+}
+
+// WithCore sets the core that settling a refused posting asks.
+func (s *Service) WithCore(core posting.Poster) *Service {
+	s.core = core
+	return s
 }
 
 // NewService returns a Service over store.

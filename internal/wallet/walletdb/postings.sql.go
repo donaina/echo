@@ -142,6 +142,16 @@ func (q *Queries) DuePostings(ctx context.Context, arg DuePostingsParams) ([]Pos
 	return items, nil
 }
 
+const freezeAccount = `-- name: FreezeAccount :exec
+UPDATE accounts SET status = 'frozen', updated_at = now(), version = version + 1
+WHERE id = $1 AND status = 'active'
+`
+
+func (q *Queries) FreezeAccount(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, freezeAccount, id)
+	return err
+}
+
 const getAccountMapping = `-- name: GetAccountMapping :one
 SELECT payments_account_id, core_account_ref, core_product, status, created_at FROM account_mappings
 WHERE payments_account_id = $1 AND status = 'active'
@@ -211,7 +221,7 @@ type MarkRejectedParams struct {
 }
 
 // An answer from the core is final: here and below, a worker that lost its
-// claim cannot replace one.
+// claim cannot replace one. Only SettleRefusedPosting can.
 func (q *Queries) MarkRejected(ctx context.Context, arg MarkRejectedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markRejected,
 		arg.NewStatus,
@@ -425,20 +435,6 @@ type RetryPostingParams struct {
 
 func (q *Queries) RetryPosting(ctx context.Context, arg RetryPostingParams) error {
 	_, err := q.db.Exec(ctx, retryPosting, arg.ID, arg.LastError, arg.Column3)
-	return err
-}
-
-const updateAccountStatus = `-- name: UpdateAccountStatus :exec
-UPDATE accounts SET status = $2, updated_at = now(), version = version + 1 WHERE id = $1
-`
-
-type UpdateAccountStatusParams struct {
-	ID     string
-	Status string
-}
-
-func (q *Queries) UpdateAccountStatus(ctx context.Context, arg UpdateAccountStatusParams) error {
-	_, err := q.db.Exec(ctx, updateAccountStatus, arg.ID, arg.Status)
 	return err
 }
 
