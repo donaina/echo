@@ -113,12 +113,16 @@ type PostingWorker struct {
 
 	BatchSize int32
 	Poll      time.Duration
+	// Lease is how long a claim keeps other wallets away from a posting. A
+	// worker sends only during the first half, so that its last call ends
+	// well before another may start.
+	Lease time.Duration
 }
 
 // NewPostingWorker returns a worker over store and poster.
 func NewPostingWorker(store *Store, poster posting.Poster, logger *slog.Logger) *PostingWorker {
 	return &PostingWorker{store: store, poster: poster, logger: logger,
-		BatchSize: 20, Poll: 2 * time.Second}
+		BatchSize: 20, Poll: 2 * time.Second, Lease: 5 * time.Minute}
 }
 
 // Run posts until ctx is canceled.
@@ -139,11 +143,17 @@ func (w *PostingWorker) Run(ctx context.Context) {
 
 // Once processes one batch.
 func (w *PostingWorker) Once(ctx context.Context) (int, error) {
-	due, err := w.store.q.DuePostings(ctx, w.BatchSize)
+	claimed := time.Now()
+	due, err := w.store.q.DuePostings(ctx, walletdb.DuePostingsParams{
+		LeaseSeconds: int64(w.Lease.Seconds()), Batch: w.BatchSize,
+	})
 	if err != nil {
 		return 0, fmt.Errorf("wallet: claim postings: %w", err)
 	}
-	for _, p := range due {
+	for i, p := range due {
+		if time.Since(claimed) > w.Lease/2 {
+			return i, nil // the core is slow: the rest are due again when the lease ends
+		}
 		w.post(ctx, p)
 	}
 	return len(due), nil
@@ -222,19 +232,26 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 		if p.Status == "unknown" {
 			status = "resolved-rejected"
 		}
-		if err := w.store.q.MarkRejected(ctx, walletdb.MarkRejectedParams{
-			ID: p.ID, NewStatus: status, CoreRef: nullable(result.CoreRef),
-			LastError: nullable(result.Code + ": " + result.Detail),
-		}); err != nil {
-			log.ErrorContext(ctx, "record rejection", "err", err)
-		}
 		postingAttempts.WithLabelValues("rejected").Inc()
 		// Critical: the ledger has money the core refused. Freeze the account
-		// now; reconciliation will open the break against this reference.
-		if err := w.store.q.UpdateAccountStatus(ctx, walletdb.UpdateAccountStatusParams{
-			ID: p.AccountID, Status: string(ledger.StatusFrozen),
-		}); err != nil {
-			log.ErrorContext(ctx, "freeze account after rejection", "err", err)
+		// with the answer, so that neither is recorded without the other;
+		// reconciliation will open the break against this reference.
+		err := pgx.BeginFunc(ctx, w.store.pool, func(db pgx.Tx) error {
+			q := w.store.q.WithTx(db)
+			n, err := q.MarkRejected(ctx, walletdb.MarkRejectedParams{
+				ID: p.ID, NewStatus: status, CoreRef: nullable(result.CoreRef),
+				LastError: nullable(result.Code + ": " + result.Detail),
+			})
+			if err != nil || n == 0 {
+				return err
+			}
+			return q.UpdateAccountStatus(ctx, walletdb.UpdateAccountStatusParams{
+				ID: p.AccountID, Status: string(ledger.StatusFrozen),
+			})
+		})
+		if err != nil {
+			log.ErrorContext(ctx, "record rejection and freeze the account", "err", err)
+			return
 		}
 		log.ErrorContext(ctx, "core rejected the operation; account frozen",
 			"code", result.Code, "detail", result.Detail)

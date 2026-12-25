@@ -84,20 +84,27 @@ WITH due AS (
     SELECT id FROM postings
     WHERE status IN ('pending', 'unknown', 'blocked') AND next_attempt_at <= now()
     ORDER BY status = 'blocked', next_attempt_at
-    LIMIT $1
+    LIMIT $2
     FOR UPDATE SKIP LOCKED
 )
 UPDATE postings p
-SET attempts = p.attempts + 1, updated_at = now()
+SET attempts = p.attempts + 1, updated_at = now(),
+    next_attempt_at = now() + $1::bigint * interval '1 second'
 FROM due
 WHERE p.id = due.id
 RETURNING p.id, p.transaction_id, p.tenant_id, p.operation_type, p.account_id, p.core_account_ref, p.amount_minor, p.currency, p.value_date, p.reference_number, p.status, p.attempts, p.next_attempt_at, p.core_ref, p.last_error, p.created_at, p.updated_at, p.reverses_reference
 `
 
+type DuePostingsParams struct {
+	LeaseSeconds int64
+	Batch        int32
+}
+
 // Blocked postings wait for someone to map their account, so they take only
 // the room the others leave: enough of them would otherwise stop every posting.
-func (q *Queries) DuePostings(ctx context.Context, limit int32) ([]Posting, error) {
-	rows, err := q.db.Query(ctx, duePostings, limit)
+// A claim keeps other wallets away until its lease ends.
+func (q *Queries) DuePostings(ctx context.Context, arg DuePostingsParams) ([]Posting, error) {
+	rows, err := q.db.Query(ctx, duePostings, arg.LeaseSeconds, arg.Batch)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +165,7 @@ UPDATE postings
 SET status = 'blocked', last_error = $2, updated_at = now(),
     next_attempt_at = now() + $3::bigint * interval '1 second'
 WHERE id = $1
+  AND status IN ('pending', 'unknown', 'blocked')
 `
 
 type MarkBlockedParams struct {
@@ -187,11 +195,12 @@ func (q *Queries) MarkPosted(ctx context.Context, arg MarkPostedParams) error {
 	return err
 }
 
-const markRejected = `-- name: MarkRejected :exec
+const markRejected = `-- name: MarkRejected :execrows
 UPDATE postings
 SET status = $1, core_ref = $2, last_error = $3,
     updated_at = now()
 WHERE id = $4
+  AND status IN ('pending', 'unknown', 'blocked')
 `
 
 type MarkRejectedParams struct {
@@ -201,14 +210,19 @@ type MarkRejectedParams struct {
 	ID        string
 }
 
-func (q *Queries) MarkRejected(ctx context.Context, arg MarkRejectedParams) error {
-	_, err := q.db.Exec(ctx, markRejected,
+// An answer from the core is final: here and below, a worker that lost its
+// claim cannot replace one.
+func (q *Queries) MarkRejected(ctx context.Context, arg MarkRejectedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markRejected,
 		arg.NewStatus,
 		arg.CoreRef,
 		arg.LastError,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markResolved = `-- name: MarkResolved :exec
@@ -216,6 +230,7 @@ UPDATE postings
 SET status = $1, core_ref = NULLIF($2::text, ''),
     last_error = NULL, updated_at = now()
 WHERE id = $3
+  AND status IN ('pending', 'unknown', 'blocked')
 `
 
 type MarkResolvedParams struct {
@@ -234,6 +249,7 @@ UPDATE postings
 SET status = 'unknown', last_error = $2, updated_at = now(),
     next_attempt_at = now() + $3::bigint * interval '1 second'
 WHERE id = $1
+  AND status IN ('pending', 'unknown', 'blocked')
 `
 
 type MarkUnknownParams struct {

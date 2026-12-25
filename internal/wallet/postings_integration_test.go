@@ -3,13 +3,14 @@
 package wallet_test
 
 import (
-	"time"
-
 	"context"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/donaina/echo/internal/ledger"
 	"github.com/donaina/echo/internal/wallet"
@@ -368,5 +369,110 @@ func TestReversingWhatNeverPosted(t *testing.T) {
 	}
 	if n := countPostings(t, pool, alice.ID); n != 0 {
 		t.Errorf("%d postings, want none", n)
+	}
+}
+
+// slowCore answers a post only once release is closed, and counts the posts.
+type slowCore struct {
+	*posting.Mock
+	posts   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	answer  *posting.Result // overrides the mock's answer
+}
+
+func (c *slowCore) Post(ctx context.Context, op posting.Operation) (posting.Result, error) {
+	if c.posts.Add(1) == 1 {
+		close(c.started)
+	}
+	<-c.release
+	if c.answer != nil {
+		return *c.answer, nil
+	}
+	return c.Mock.Post(ctx, op)
+}
+
+func mappedFunding(t *testing.T) (*wallet.Store, *pgxpool.Pool, ledger.Account, ledger.Transaction) {
+	t.Helper()
+	s, pool := setup(t)
+	ctx := context.Background()
+	alice := openAccount(t, s, ledger.AccountWallet, strPtr("user-alice"))
+	if _, err := s.UpsertMapping(ctx, alice.ID, coreRef, "savings"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Fund(ctx, operator(), alice.ID, 1_000, "NGN", "", "ref", "corr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, pool, alice, tx
+}
+
+// TestTwoWalletsPostOnce: while one wallet waits for the core, another does
+// not send the same posting.
+func TestTwoWalletsPostOnce(t *testing.T) {
+	s, _, _, tx := mappedFunding(t)
+	core := &slowCore{Mock: posting.NewMock(), started: make(chan struct{}), release: make(chan struct{})}
+	first := make(chan error, 1)
+	go func() {
+		_, err := newWorker(t, s, core).Once(context.Background())
+		first <- err
+	}()
+	<-core.started
+	n, err := newWorker(t, s, posting.NewMock()).Once(context.Background())
+	close(core.release)
+	if err != nil || n != 0 {
+		t.Errorf("a second wallet claimed %d postings, %v; want none", n, err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if p := postingFor(t, s, tx.ID); p.Status != "posted" || core.posts.Load() != 1 {
+		t.Errorf("posting %s after %d posts, want posted after one", p.Status, core.posts.Load())
+	}
+}
+
+// TestALateWorkerCannotReplaceTheAnswer: a worker that outlived its claim is
+// told no after another was told yes. The posting stays posted and the
+// customer's account stays open.
+func TestALateWorkerCannotReplaceTheAnswer(t *testing.T) {
+	for _, late := range []posting.Status{posting.Rejected, posting.Unknown} {
+		s, pool, alice, tx := mappedFunding(t)
+		core := &slowCore{Mock: posting.NewMock(), started: make(chan struct{}), release: make(chan struct{}),
+			answer: &posting.Result{Status: late, Code: "DUPLICATE"}}
+		first := make(chan error, 1)
+		go func() {
+			_, err := newWorker(t, s, core).Once(context.Background())
+			first <- err
+		}()
+		<-core.started
+		forceDue(t, pool, tx.ID) // its lease ends
+		work(t, newWorker(t, s, posting.NewMock()))
+		close(core.release)
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		view, err := s.Wallet(context.Background(), operator(), alice.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := postingFor(t, s, tx.ID); p.Status != "posted" || view.Account.Status != ledger.StatusActive {
+			t.Errorf("late %v: posting %s, account %s; want posted and active", late, p.Status, view.Account.Status)
+		}
+	}
+}
+
+// TestASlowCoreEndsTheBatchEarly: a worker stops sending well before its claim
+// on the rest of the batch runs out.
+func TestASlowCoreEndsTheBatchEarly(t *testing.T) {
+	s, _, alice, _ := mappedFunding(t)
+	if _, err := s.Fund(context.Background(), operator(), alice.ID, 1_000, "NGN", "", "ref", "corr"); err != nil {
+		t.Fatal(err)
+	}
+	core := &slowCore{Mock: posting.NewMock(), started: make(chan struct{}), release: make(chan struct{})}
+	worker := newWorker(t, s, core)
+	worker.Lease = 2 * time.Second
+	time.AfterFunc(1500*time.Millisecond, func() { close(core.release) })
+	if n, err := worker.Once(context.Background()); err != nil || n != 1 || core.posts.Load() != 1 {
+		t.Fatalf("sent %d (%d posts), %v; want one, then stop", n, core.posts.Load(), err)
 	}
 }

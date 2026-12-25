@@ -79,6 +79,10 @@ reconciliation makes it trustworthy.
   answer is still unrecorded on a past business date it is `unknown-stale`; a
   different amount is an `amount-mismatch` at once. A run that finds a booking it
   cannot place reads the postings again, because one may have been made meanwhile.
+- **A posting is claimed for five minutes.** Several wallets can run, and only the
+  one holding the claim sends it. It starts no call in the second half of the claim,
+  and an answer from the core is never replaced by a later one. A wallet that stops
+  with claimed postings leaves them for that long.
 - **Reconciliation reads postings, not entries.** Postings are what the platform
   asked the core to book, which is exactly what the statement answers. Reading
   them over the wallet's internal API keeps Article IX intact: recon owns no
