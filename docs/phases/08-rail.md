@@ -82,6 +82,14 @@ so this stage is mostly integration rather than invention.
   it that day, and a retry can arrive after midnight. The date may be tomorrow in UTC,
   because the switch's day starts earlier; a later one is refused. The core is given
   the day it was booked, as for a capture.
+- **A closed day that changes is closed and reconciled again.** An inbound delivered
+  late, or an unknown transfer answered days later, belongs to a day already settled.
+  Every minute the transfer service compares a past day's cycle with its instructions
+  if one was written since, and closes it again when they differ. With each intraday
+  run, `recon` reconciles any past day whose cycle was closed in the last seven days
+  and not yet compared, so a day an operator closes late is covered too. It waits five
+  minutes after the closing, because the money may still be reaching the ledger. The
+  first closing is still an operator's.
 - **Settlement is computed from the switch's own answers**, not from the ledger:
   inbound minus outbound over the applied instructions. The ledger's rail account
   is a liability, so its net movement is the negative of that position; the

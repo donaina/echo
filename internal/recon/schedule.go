@@ -7,8 +7,9 @@ import (
 )
 
 // Scheduler runs the daily reconciliation after the core's cut-off and an
-// intraday one for high-value movements. A run that fails is logged and
-// retried on the next tick; a break that exists is not reopened.
+// intraday one for high-value movements. With the intraday run it also
+// reconciles again any past rail day whose settlement changed. A run that fails
+// is logged and retried on the next tick; a break that exists is not reopened.
 type Scheduler struct {
 	svc    *Service
 	logger *slog.Logger
@@ -60,7 +61,21 @@ func (s *Scheduler) Run(ctx context.Context) {
 				Kind: "core-intraday", BusinessDate: today, Currency: s.Currency,
 				MinAmount: s.HighValueMinor,
 			})
+			if s.Rail {
+				s.recheckRail(ctx)
+			}
 		}
+	}
+}
+
+// recheckRail reconciles days whose cycle changed after they were reconciled.
+func (s *Scheduler) recheckRail(ctx context.Context) {
+	ran, err := s.svc.RecheckRail(ctx, s.Currency)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "rail recheck failed", "err", err)
+	}
+	if ran > 0 {
+		s.logger.InfoContext(ctx, "rail recheck finished", "days", ran)
 	}
 }
 

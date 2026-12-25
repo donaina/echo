@@ -190,6 +190,7 @@ func run() error {
 		<-stepped
 	}()
 	go store.ReportStates(ctx, 15*time.Second)
+	go store.WatchCycles(ctx, logger, time.Minute)
 
 	idemStore := idempotency.NewStore(pool)
 	svc := transfer.NewService(store, destination, orchestrator.Wake)

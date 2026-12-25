@@ -382,7 +382,7 @@ Feed response:
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/v1/settlement/cycles` | operator | Cycle list |
+| GET | `/v1/settlement/cycles` | operator | Cycle list; `closed_since` (RFC 3339) keeps those closed, or closed again, since then |
 | GET | `/v1/settlement/cycles/{id}` | operator | Net position, status |
 | GET | `/v1/recon/runs` | operator | Run list |
 | GET | `/v1/recon/breaks` | operator | Break queue |

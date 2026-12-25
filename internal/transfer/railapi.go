@@ -233,7 +233,7 @@ func (a *RailAPI) Settlement(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cycleBody(cycle))
 }
 
-// Cycles lists settlement cycles.
+// Cycles lists settlement cycles, or only those closed since a given time.
 func (a *RailAPI) Cycles(w http.ResponseWriter, r *http.Request) {
 	limit := int32(50)
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -241,7 +241,16 @@ func (a *RailAPI) Cycles(w http.ResponseWriter, r *http.Request) {
 			limit = int32(n)
 		}
 	}
-	cycles, err := a.store.Cycles(r.Context(), limit)
+	var since time.Time
+	if raw := r.URL.Query().Get("closed_since"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			apperr.Write(w, r, apperr.New(apperr.ValidationFailed, "closed_since must be an RFC 3339 time"))
+			return
+		}
+		since = parsed
+	}
+	cycles, err := a.store.Cycles(r.Context(), since, limit)
 	if err != nil {
 		apperr.Write(w, r, apperr.Wrap(apperr.InternalError, err, "internal error"))
 		return
@@ -258,6 +267,7 @@ func cycleBody(c SettlementCycle) map[string]any {
 		"id": c.ID, "business_date": c.BusinessDate.Format("2006-01-02"),
 		"currency": c.Currency, "inbound_minor": c.InboundMinor,
 		"outbound_minor": c.OutboundMinor, "net_position_minor": c.NetPositionMinor,
+		"closed_at": c.ClosedAt,
 	}
 }
 

@@ -12,6 +12,12 @@ WHERE id = $1;
 -- name: GetRun :one
 SELECT * FROM recon_runs WHERE id = $1;
 
+-- name: LastRailCycle :one
+SELECT COALESCE(summary->>'cycle_closed_at', '')::text AS cycle_closed_at FROM recon_runs
+WHERE kind = 'rail-daily' AND status = 'succeeded'
+  AND business_date = sqlc.arg(business_date) AND currency = sqlc.arg(currency)
+ORDER BY started_at DESC, id DESC LIMIT 1;
+
 -- name: ListRuns :many
 SELECT * FROM recon_runs ORDER BY started_at DESC, id DESC LIMIT $1;
 

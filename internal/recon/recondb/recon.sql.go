@@ -206,6 +206,25 @@ func (q *Queries) GetRun(ctx context.Context, id string) (ReconRun, error) {
 	return i, err
 }
 
+const lastRailCycle = `-- name: LastRailCycle :one
+SELECT COALESCE(summary->>'cycle_closed_at', '')::text AS cycle_closed_at FROM recon_runs
+WHERE kind = 'rail-daily' AND status = 'succeeded'
+  AND business_date = $1 AND currency = $2
+ORDER BY started_at DESC, id DESC LIMIT 1
+`
+
+type LastRailCycleParams struct {
+	BusinessDate pgtype.Date
+	Currency     string
+}
+
+func (q *Queries) LastRailCycle(ctx context.Context, arg LastRailCycleParams) (string, error) {
+	row := q.db.QueryRow(ctx, lastRailCycle, arg.BusinessDate, arg.Currency)
+	var cycle_closed_at string
+	err := row.Scan(&cycle_closed_at)
+	return cycle_closed_at, err
+}
+
 const listBreaks = `-- name: ListBreaks :many
 SELECT id, run_id, kind, severity, account_ref, reference_number, amount_minor, currency, status, assigned_to, opened_at, resolved_at, evidence FROM breaks
 WHERE ($1::text = '' OR status = $1)

@@ -49,24 +49,51 @@ WHERE id = sqlc.arg(id)
 -- name: RailInstructionsForSession :many
 SELECT * FROM rail_instructions WHERE session_id = $1 ORDER BY created_at, id;
 
--- name: RailInstructionsForDay :many
-SELECT i.* FROM rail_instructions i
-JOIN rail_sessions s ON s.id = i.session_id
-WHERE s.business_date = sqlc.arg(business_date) AND i.currency = sqlc.arg(currency)
-ORDER BY i.created_at, i.id;
-
--- name: UpsertSettlementCycle :one
-INSERT INTO settlement_cycles (id, business_date, currency, inbound_minor, outbound_minor, net_position_minor)
-VALUES ($1, $2, $3, $4, $5, $6)
+-- name: CloseSettlementCycle :one
+INSERT INTO settlement_cycles (id, business_date, currency, inbound_minor, outbound_minor, net_position_minor, checked_at)
+SELECT sqlc.arg(id), sqlc.arg(business_date)::date, sqlc.arg(currency),
+       COALESCE(SUM(t.inbound_minor), 0)::bigint, COALESCE(SUM(t.outbound_minor), 0)::bigint,
+       COALESCE(SUM(t.inbound_minor - t.outbound_minor), 0)::bigint, now()
+FROM settlement_totals t
+WHERE t.business_date = sqlc.arg(business_date)::date AND t.currency = sqlc.arg(currency)
 ON CONFLICT (business_date, currency) DO UPDATE
 SET inbound_minor = EXCLUDED.inbound_minor,
     outbound_minor = EXCLUDED.outbound_minor,
     net_position_minor = EXCLUDED.net_position_minor,
-    closed_at = now()
+    closed_at = now(), checked_at = now()
 RETURNING *;
 
+-- name: TouchedCycles :many
+-- Closed cycles of past days with an instruction written since they were last
+-- checked. The hour covers a write that was still uncommitted at that check.
+SELECT c.business_date, c.currency FROM settlement_cycles c
+WHERE c.business_date < (now() AT TIME ZONE 'UTC')::date
+  AND EXISTS (
+    SELECT 1 FROM rail_sessions s
+    JOIN rail_instructions i ON i.session_id = s.id
+    WHERE s.business_date = c.business_date AND i.currency = c.currency
+      AND i.updated_at > c.checked_at - interval '1 hour')
+ORDER BY c.business_date, c.currency;
+
+-- name: RecheckCycle :one
+-- Closes a cycle again if its instructions no longer add up to it. An
+-- unchanged cycle keeps its closing time.
+UPDATE settlement_cycles c
+SET inbound_minor = t.inbound, outbound_minor = t.outbound, net_position_minor = t.inbound - t.outbound,
+    closed_at = CASE WHEN (c.inbound_minor, c.outbound_minor) = (t.inbound, t.outbound)
+                     THEN c.closed_at ELSE now() END,
+    checked_at = now()
+FROM (SELECT COALESCE(SUM(inbound_minor), 0)::bigint AS inbound,
+             COALESCE(SUM(outbound_minor), 0)::bigint AS outbound
+      FROM settlement_totals st
+      WHERE st.business_date = sqlc.arg(business_date)::date AND st.currency = sqlc.arg(currency)) t
+WHERE c.business_date = sqlc.arg(business_date)::date AND c.currency = sqlc.arg(currency)
+RETURNING (c.closed_at = c.checked_at)::boolean AS changed;
+
 -- name: ListSettlementCycles :many
-SELECT * FROM settlement_cycles ORDER BY business_date DESC, currency LIMIT $1;
+SELECT * FROM settlement_cycles
+WHERE closed_at >= sqlc.arg(closed_since)
+ORDER BY business_date DESC, currency LIMIT sqlc.arg(row_limit);
 
 -- name: GetSettlementCycle :one
 SELECT * FROM settlement_cycles WHERE business_date = $1 AND currency = $2;
