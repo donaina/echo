@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/donaina/echo/internal/ledger"
 	"github.com/donaina/echo/internal/wallet"
@@ -70,7 +71,7 @@ func TestConcurrentRailDeliveriesCreditOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tx, err := s.CreditFromRail(context.Background(), transfer, alice.ID, 500, "NGN", "i-race", "", "corr")
+			tx, err := s.CreditFromRail(context.Background(), transfer, alice.ID, 500, "NGN", "i-race", "", "corr", time.Time{})
 			ids[i], errs[i] = tx.ID, err
 		}()
 	}
@@ -85,5 +86,44 @@ func TestConcurrentRailDeliveriesCreditOnce(t *testing.T) {
 	}
 	if got := fullBalance(t, pool, alice.ID); got != 500 {
 		t.Fatalf("balance = %d, want 500: credited once", got)
+	}
+}
+
+// TestRailCreditBelongsToItsSettlementDate: the ledger counts an inbound credit
+// on the day the switch settles it, which can be yesterday, or tomorrow where
+// the switch's day starts before ours. The core is told the day it was booked.
+func TestRailCreditBelongsToItsSettlementDate(t *testing.T) {
+	srv, store, _ := setupHTTP(t)
+	ctx := context.Background()
+	alice := openAccount(t, store, ledger.AccountWallet, strPtr("user-alice"))
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	credit := func(id, amount, date string) (int, []byte) {
+		status, _, raw := callAs(t, srv, http.MethodPost, "/rail/credits",
+			`{"account_id":"`+alice.ID+`","amount_minor":`+amount+`,"currency":"NGN","instruction_id":"`+id+`","value_date":"`+date+`"}`,
+			trSigner, transferFor(""), withKey(id))
+		return status, raw
+	}
+	for _, c := range []struct {
+		id, amount string
+		days       int
+		want       int64
+	}{{"i-yesterday", "300", -1, -300}, {"i-today", "20", 0, -20}, {"i-tomorrow", "1", 1, -1}} {
+		day := today.AddDate(0, 0, c.days)
+		status, raw := credit(c.id, c.amount, day.Format(time.DateOnly))
+		if status != http.StatusCreated {
+			t.Fatalf("%s = %d: %s", c.id, status, raw)
+		}
+		p := postingFor(t, store, decodeMovement(t, raw).TransactionID)
+		if p.ValueDate.Before(today) || p.ValueDate.After(time.Now()) {
+			t.Errorf("%s posted for %s, want the day it was booked", c.id, p.ValueDate)
+		}
+		if got, err := store.RailNetBetween(ctx, day, day.AddDate(0, 0, 1), "NGN"); err != nil || got != c.want {
+			t.Errorf("rail net for %s = %d, %v; want %d", c.id, got, err, c.want)
+		}
+	}
+	for _, date := range []string{today.AddDate(0, 0, 2).Format(time.DateOnly), "yesterday"} {
+		if status, raw := credit("i-bad-"+date, "5", date); status < 400 || status >= 500 {
+			t.Errorf("credit dated %s = %d: %s", date, status, raw)
+		}
 	}
 }

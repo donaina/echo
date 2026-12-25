@@ -18,7 +18,7 @@ import (
 // WalletRail credits a wallet from the rail's settlement position. The
 // transfer service signs as itself; the wallet credits once per instruction.
 type WalletRail interface {
-	RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallbackSuspense bool) (creditedAccountID string, err error)
+	RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallbackSuspense bool, valueDate time.Time) (creditedAccountID string, err error)
 }
 
 // RailAPI is the switch's side of the transfer service: inbound instructions
@@ -119,7 +119,8 @@ func (a *RailAPI) Inbound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := a.store.Session(r.Context(), req.SessionID); err != nil {
+	session, err := a.store.Session(r.Context(), req.SessionID)
+	if err != nil {
 		// The switch named a session we do not have: refuse rather than
 		// invent one, so a misconfigured switch is visible.
 		apperr.Write(w, r, apperr.New(apperr.Conflict, "unknown rail session "+req.SessionID))
@@ -148,10 +149,11 @@ func (a *RailAPI) Inbound(w http.ResponseWriter, r *http.Request) {
 
 	// The switch is not a signed caller, so this service asserts its own
 	// identity for the wallet call: it acts as itself, carrying the scope the
-	// wallet requires for an inbound credit.
+	// wallet requires for an inbound credit. It is booked on the session's
+	// business date, which is the day the switch settles it on.
 	walletCtx := caller.WithIdentity(r.Context(), caller.Identity{Scopes: []string{"wallet:internal"}})
 	credited, err := a.wallet.RailCredit(walletCtx, req.AccountID, req.AmountMinor,
-		req.Currency, req.InstructionID, req.Reference, true)
+		req.Currency, req.InstructionID, req.Reference, true, session.BusinessDate)
 	if err != nil {
 		// Nothing is written as success: the switch retries, the identity
 		// dedupes, and the credit is attempted again.

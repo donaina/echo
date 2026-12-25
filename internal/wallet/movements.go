@@ -26,21 +26,22 @@ const lockAttempts = 3
 // sufficiency check, but it still takes the account lock so that a frozen or
 // closed account is refused at the same point as a debit.
 func (s *Store) Fund(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string) (ledger.Transaction, error) {
-	return s.fundFrom(ctx, actor, NeedFund, ledger.AccountSettlement, walletID, amount, currency, sourceRef, reference, correlationID)
+	return s.fundFrom(ctx, actor, NeedFund, ledger.AccountSettlement, walletID, amount, currency, sourceRef, reference, correlationID, time.Time{})
 }
 
 // CreditFromRail credits a wallet from the rail's settlement position: money
 // that arrived through the switch. An instruction is credited once, ever: a
 // second delivery gets the original transaction back and moves nothing, and
 // the same instruction id for a different amount or currency is a conflict.
-func (s *Store) CreditFromRail(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, instruction, reference, correlationID string) (ledger.Transaction, error) {
+// valueDate is the business date the switch settles it on; zero means today.
+func (s *Store) CreditFromRail(ctx context.Context, actor Actor, walletID string, amount ledger.AmountMinor, currency, instruction, reference, correlationID string, valueDate time.Time) (ledger.Transaction, error) {
 	if instruction == "" {
 		return ledger.Transaction{}, apperr.New(apperr.ValidationFailed, "a rail credit needs its instruction id")
 	}
 	if tx, found, err := s.bookedRailCredit(ctx, instruction, amount, currency); found || err != nil {
 		return tx, err
 	}
-	tx, err := s.fundFrom(ctx, actor, NeedRailCredit, ledger.AccountRail, walletID, amount, currency, instruction, reference, correlationID,
+	tx, err := s.fundFrom(ctx, actor, NeedRailCredit, ledger.AccountRail, walletID, amount, currency, instruction, reference, correlationID, valueDate,
 		func(ctx context.Context, q *walletdb.Queries, tx ledger.Transaction) error {
 			n, err := q.RecordRailCredit(ctx, walletdb.RecordRailCreditParams{
 				InstructionID: instruction, TransactionID: tx.ID,
@@ -89,7 +90,7 @@ func (s *Store) bookedRailCredit(ctx context.Context, instruction string, amount
 
 // fundFrom credits walletID from one of the platform's system accounts. Each
 // of within runs in the money transaction, after the entries are written.
-func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType ledger.AccountType, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string,
+func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType ledger.AccountType, walletID string, amount ledger.AmountMinor, currency, sourceRef, reference, correlationID string, valueDate time.Time,
 	within ...func(context.Context, *walletdb.Queries, ledger.Transaction) error) (ledger.Transaction, error) {
 	w, err := s.Account(ctx, walletID)
 	if err != nil {
@@ -102,6 +103,11 @@ func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType
 	if err != nil {
 		return ledger.Transaction{}, apperr.New(apperr.CurrencyMismatch,
 			fmt.Sprintf("%s is not a supported currency", currency))
+	}
+
+	facts := newTransaction(w.TenantID, ledger.FundWallet, reference, actor.CreatedBy(), correlationID)
+	if !valueDate.IsZero() {
+		facts.ValueDate = valueDate
 	}
 
 	var out ledger.Transaction
@@ -120,7 +126,7 @@ func (s *Store) fundFrom(ctx context.Context, actor Actor, need Need, sourceType
 		tx, err := ledger.Build([]ledger.Leg{
 			{AccountID: source.ID, DeltaMinor: -amount, Currency: source.Currency},
 			{AccountID: walletAcc.ID, DeltaMinor: amount, Currency: walletAcc.Currency},
-		}, newTransaction(w.TenantID, ledger.FundWallet, reference, actor.CreatedBy(), correlationID))
+		}, facts)
 		if err != nil {
 			return err
 		}

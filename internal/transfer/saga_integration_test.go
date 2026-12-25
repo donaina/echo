@@ -322,6 +322,7 @@ type fakeWallet struct {
 	// Rail side: the account each instruction credited, and accounts that
 	// cannot receive (frozen or unknown), which route to suspense.
 	railCredits map[string]string
+	creditedOn  time.Time // the value date of the last rail credit
 	frozen      map[string]bool
 
 	// What Capture and Release answer instead, when set.
@@ -357,7 +358,7 @@ func newFakeWallet() *fakeWallet {
 }
 
 // RailCredit credits an inbound rail payment once per instruction id.
-func (w *fakeWallet) RailCredit(_ context.Context, accountID string, amount int64, _, instruction, _ string, fallbackSuspense bool) (string, error) {
+func (w *fakeWallet) RailCredit(_ context.Context, accountID string, amount int64, _, instruction, _ string, fallbackSuspense bool, on time.Time) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if credited, ok := w.railCredits[instruction]; ok {
@@ -369,6 +370,7 @@ func (w *fakeWallet) RailCredit(_ context.Context, accountID string, amount int6
 	}
 	w.balances[credited] += amount
 	w.railCredits[instruction] = credited
+	w.creditedOn = on
 	return credited, nil
 }
 

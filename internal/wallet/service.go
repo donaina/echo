@@ -85,7 +85,8 @@ type RailCreditCommand struct {
 	Currency         string
 	Instruction      string // the rail's instruction id, for the record
 	Reference        string
-	FallbackSuspense bool // route to suspense when the destination cannot be credited
+	FallbackSuspense bool   // route to suspense when the destination cannot be credited
+	ValueDate        string // YYYY-MM-DD the switch settles it on; empty for today
 }
 
 // CreditFromRail books an inbound rail credit. It is idempotent at the
@@ -106,6 +107,16 @@ func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCredi
 		return ledger.Transaction{}, apperr.New(apperr.Forbidden,
 			"an inbound rail credit requires the transfer service")
 	}
+	var on time.Time
+	if cmd.ValueDate != "" {
+		if on, err = time.Parse(time.DateOnly, cmd.ValueDate); err != nil {
+			return ledger.Transaction{}, validation("value_date", "must be YYYY-MM-DD")
+		}
+		// The switch's day starts before ours does in UTC.
+		if on.After(time.Now().UTC().AddDate(0, 0, 1)) {
+			return ledger.Transaction{}, validation("value_date", "must not be later than tomorrow")
+		}
+	}
 	reference := strings.TrimSpace(cmd.Reference)
 	if reference == "" {
 		reference = cmd.Instruction
@@ -124,7 +135,7 @@ func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCredi
 	}
 
 	return s.store.CreditFromRail(ctx, actor, id, ledger.AmountMinor(cmd.AmountMinor),
-		cmd.Currency, cmd.Instruction, reference, correlationID)
+		cmd.Currency, cmd.Instruction, reference, correlationID, on)
 }
 
 // creditableAccount reports whether a wallet can receive money.

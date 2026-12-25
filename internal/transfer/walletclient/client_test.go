@@ -126,3 +126,28 @@ func TestNewRejectsAnInvalidURL(t *testing.T) {
 		t.Fatal("accepted an invalid URL")
 	}
 }
+
+// TestRailCreditNamesItsDay: the wallet dates the credit by what it is sent.
+func TestRailCreditNamesItsDay(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"credited_account_id":"acct"}`))
+	}))
+	defer srv.Close()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := walletclient.New(srv.URL, caller.NewSigner("transfer", priv, time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RailCredit(context.Background(), "acct", 5, "NGN", "i-1", "ref", true,
+		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if body["value_date"] != "2026-12-24" {
+		t.Fatalf("sent %v", body)
+	}
+}

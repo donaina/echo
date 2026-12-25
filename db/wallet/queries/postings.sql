@@ -100,6 +100,6 @@ JOIN accounts a ON a.id = e.account_id
 JOIN transactions t ON t.id = e.transaction_id
 WHERE a.account_type = 'rail' AND a.currency = sqlc.arg(currency)
   AND t.value_date >= sqlc.arg(from_date) AND t.value_date < sqlc.arg(to_date)
-  -- A value date is never later than its entries, so this drops no row; it
-  -- lets the entries index skip the days before.
+  -- A value date is at most a day later than its entries, so with from_time a
+  -- day early this drops no row; it lets the entries index skip the days before.
   AND e.created_at >= sqlc.arg(from_time);

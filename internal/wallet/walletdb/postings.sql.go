@@ -381,8 +381,8 @@ JOIN accounts a ON a.id = e.account_id
 JOIN transactions t ON t.id = e.transaction_id
 WHERE a.account_type = 'rail' AND a.currency = $1
   AND t.value_date >= $2 AND t.value_date < $3
-  -- A value date is never later than its entries, so this drops no row; it
-  -- lets the entries index skip the days before.
+  -- A value date is at most a day later than its entries, so with from_time a
+  -- day early this drops no row; it lets the entries index skip the days before.
   AND e.created_at >= $4
 `
 
