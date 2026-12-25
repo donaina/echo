@@ -71,8 +71,14 @@ reconciliation makes it trustworthy.
   in every run whatever its amount, so the intraday run raises it within the hour.
   A posting still `unknown` on a past business date is an `unknown-stale` break;
   one unknown today is still being asked about. `pending`, `blocked` and
-  `canceled` postings have not reached the core and open nothing. A run that cannot
+  `canceled` postings the core does not have open nothing. A run that cannot
   record a break fails rather than reporting itself clean.
+- **A booking belongs to its posting, whatever the posting's status.** The core can
+  book an operation before the platform records the answer, so a booking for a
+  `pending`, `unknown` or `blocked` posting is not `missing-in-payments`. If the
+  answer is still unrecorded on a past business date it is `unknown-stale`; a
+  different amount is an `amount-mismatch` at once. A run that finds a booking it
+  cannot place reads the postings again, because one may have been made meanwhile.
 - **Reconciliation reads postings, not entries.** Postings are what the platform
   asked the core to book, which is exactly what the statement answers. Reading
   them over the wallet's internal API keeps Article IX intact: recon owns no
@@ -81,7 +87,7 @@ reconciliation makes it trustworthy.
   checkpoint integrity sweep) and recon does not duplicate it this stage; the
   `ledger-integrity` run kind stays declared for when recon needs to own a
   cross-service view.
-- **The intraday run is high-value only**, above `RECON_HIGH_VALUE_MINOR`,
+- **The intraday run is high-value only**, on both sides, above `RECON_HIGH_VALUE_MINOR`,
   every `RECON_INTRADAY_INTERVAL`; the daily run covers everything at
   `RECON_DAILY_HOUR` UTC for the previous business date.
 - **Local stack has a mock core and a mock statement.** The statement mirrors
@@ -208,7 +214,7 @@ audited.
 | `missing-in-payments` | Core has it, payments does not | Investigate; usually an out-of-band core entry |
 | `amount-mismatch` | Both have it, different amount | Never auto-resolve; investigate |
 | `duplicate-in-core` | Core booked twice | Reverse one in the core, with evidence |
-| `unknown-stale` | A posting stuck in `Unknown` | Resolve by enquiry; close or reverse |
+| `unknown-stale` | A posting whose answer from the core was never recorded | Resolve by enquiry; close or reverse |
 | `posting-rejected` | The core refused a posting the ledger booked | Unfreeze only after the core books it or the operation is reversed |
 
 - [ ] Nobody resolves a break by editing a ledger. Resolution is a new, attributed

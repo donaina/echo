@@ -4,6 +4,7 @@ package recon_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -125,4 +126,96 @@ func TestMockCoreReportsOnlyWhatItBooked(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Errorf("statement = %+v, %v; want the two booked postings", got, err)
 	}
+}
+
+func entry(ref string, amount int64) recon.CoreEntry {
+	return recon.CoreEntry{ReferenceNumber: ref, AmountMinor: amount, Currency: "NGN"}
+}
+
+func wantBreaks(t *testing.T, store *recon.Store, want map[string]string) {
+	t.Helper()
+	breaks, err := store.Breaks(context.Background(), "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := breakKinds(t, store); !maps.Equal(got, want) || len(breaks) != len(want) {
+		t.Errorf("%d breaks: %v\nwant %v", len(breaks), got, want)
+	}
+}
+
+// TestBookedBeforeWeRecordedTheAnswer: a booking for a posting the platform
+// still has open is that posting's, never one the platform does not have. By a
+// past day the missing answer is the break. A wrong amount is one at once.
+func TestBookedBeforeWeRecordedTheAnswer(t *testing.T) {
+	payments := []recon.Payment{
+		withStatus(posting("ECHO-U", 1_000), "unknown"), withStatus(posting("ECHO-P", 1_100), "pending"),
+		withStatus(posting("ECHO-B", 1_200), "blocked"), withStatus(posting("ECHO-R", 1_300), "rejected"),
+		withStatus(posting("ECHO-A", 1_400), "pending"), withStatus(posting("ECHO-C", 1_500), "canceled"),
+	}
+	core := []recon.CoreEntry{entry("ECHO-U", 1_000), entry("ECHO-P", 1_100), entry("ECHO-B", 1_200),
+		entry("ECHO-R", 1_300), entry("ECHO-A", 9_999), entry("ECHO-C", 1_500)}
+	today := map[string]string{
+		"ECHO-R": "posting-rejected/critical", "ECHO-A": "amount-mismatch/critical",
+		"ECHO-C": "missing-in-payments/high",
+	}
+	past := maps.Clone(today)
+	for _, ref := range []string{"ECHO-U", "ECHO-P", "ECHO-B"} {
+		past[ref] = "unknown-stale/high"
+	}
+	for _, c := range []struct {
+		on   time.Time
+		want map[string]string
+	}{{time.Now().UTC().Truncate(24 * time.Hour), today}, {day.AddDate(-1, 0, 0), past}} {
+		svc, store, _ := setup(t, payments, core)
+		run, err := svc.Run(context.Background(), recon.RunOptions{BusinessDate: c.on, Currency: "NGN"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBreaks(t, store, c.want)
+		if int(run.Unexplained) != len(c.want) {
+			t.Errorf("unexplained = %d, want %d", run.Unexplained, len(c.want))
+		}
+	}
+}
+
+// TestIntradayRunIgnoresSmallBookings on both sides, and still sees a small
+// posting the core booked as a large one, or a large booking nobody made.
+func TestIntradayRunIgnoresSmallBookings(t *testing.T) {
+	svc, store, _ := setup(t,
+		[]recon.Payment{posting("ECHO-S", 100), posting("ECHO-L", 50_000), posting("ECHO-X", 200), posting("ECHO-M", 300)},
+		[]recon.CoreEntry{entry("ECHO-S", 100), entry("ECHO-L", 50_000), entry("ECHO-X", 20_000),
+			entry("OTHER-S", 5), entry("OTHER-L", 60_000)})
+	run, err := svc.Run(context.Background(), recon.RunOptions{
+		Kind: "core-intraday", BusinessDate: day, Currency: "NGN", MinAmount: 10_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBreaks(t, store, map[string]string{
+		"ECHO-X": "amount-mismatch/critical", "OTHER-L": "missing-in-payments/high"})
+	if run.Matched != 1 {
+		t.Errorf("matched = %d, want only the large one", run.Matched)
+	}
+}
+
+// growingPayments has one more posting each time it is read.
+type growingPayments struct {
+	all   []recon.Payment
+	reads int
+}
+
+func (g *growingPayments) Between(context.Context, time.Time, time.Time, string) ([]recon.Payment, error) {
+	g.reads++
+	return g.all[:min(g.reads, len(g.all))], nil
+}
+
+// TestPostedWhileReconciling: a posting made between reading the postings and
+// reading the statement is not a booking the platform does not have.
+func TestPostedWhileReconciling(t *testing.T) {
+	_, store, _ := setup(t, nil, nil)
+	svc := recon.NewService(store, &growingPayments{all: []recon.Payment{posting("ECHO-1", 10), posting("ECHO-2", 20)}},
+		fakeStatement{entry("ECHO-1", 10), entry("ECHO-2", 20), entry("OTHER", 30)})
+	if _, err := svc.Run(context.Background(), recon.RunOptions{BusinessDate: day, Currency: "NGN"}); err != nil {
+		t.Fatal(err)
+	}
+	wantBreaks(t, store, map[string]string{"OTHER": "missing-in-payments/high"})
 }
