@@ -206,6 +206,8 @@ transaction, and it pays the held money into settlement, or into the rail accoun
 the body's `destination` is `rail`. Its optional `value_date` (`YYYY-MM-DD`, never in
 the future) is the business date the movement settles on, and `GET /rail/position` sums
 by that date. A capture body that cannot be read is refused.
+`POST /rail/credits` takes the same `value_date`, the business date of the switch's
+session, up to tomorrow in UTC. Without one the credit is dated today.
 
 The gateway enforces authentication and the coarse scope (`wallet:write` for funding,
 `transfer:create` for transfers); the wallet enforces ownership. A customer's request

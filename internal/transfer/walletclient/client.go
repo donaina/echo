@@ -167,8 +167,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 }
 
 // RailCredit books an inbound rail payment into a wallet. The instruction id
-// is the idempotency key, so a duplicate delivery credits once.
-func (c *Client) RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallbackSuspense bool) (string, error) {
+// is the idempotency key, so a duplicate delivery credits once. valueDate is
+// the business date the switch settles it on.
+func (c *Client) RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallbackSuspense bool, valueDate time.Time) (string, error) {
 	var out struct {
 		CreditedAccountID string `json:"credited_account_id"`
 	}
@@ -179,6 +180,7 @@ func (c *Client) RailCredit(ctx context.Context, accountID string, amount int64,
 		"instruction_id":       instruction,
 		"reference":            reference,
 		"fallback_to_suspense": fallbackSuspense,
+		"value_date":           valueDate.Format(time.DateOnly),
 	}, &out)
 	if err != nil {
 		return "", err

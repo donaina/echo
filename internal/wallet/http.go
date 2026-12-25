@@ -390,6 +390,7 @@ type railCreditRequest struct {
 	Instruction      string `json:"instruction_id"`
 	Reference        string `json:"reference"`
 	FallbackSuspense bool   `json:"fallback_to_suspense"`
+	ValueDate        string `json:"value_date"`
 }
 
 func (h *handler) railCredit(w http.ResponseWriter, r *http.Request) {

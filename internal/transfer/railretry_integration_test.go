@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/donaina/echo/internal/transfer"
 )
@@ -19,7 +20,7 @@ type flakyWallet struct {
 	fails int // how many RailCredit calls fail before succeeding
 }
 
-func (w *flakyWallet) RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallback bool) (string, error) {
+func (w *flakyWallet) RailCredit(ctx context.Context, accountID string, amount int64, currency, instruction, reference string, fallback bool, on time.Time) (string, error) {
 	w.mu.Lock()
 	if w.fails > 0 {
 		w.fails--
@@ -27,7 +28,7 @@ func (w *flakyWallet) RailCredit(ctx context.Context, accountID string, amount i
 		return "", errors.New("wallet is unavailable")
 	}
 	w.mu.Unlock()
-	return w.fakeWallet.RailCredit(ctx, accountID, amount, currency, instruction, reference, fallback)
+	return w.fakeWallet.RailCredit(ctx, accountID, amount, currency, instruction, reference, fallback, on)
 }
 
 // TestInboundRetryAfterAWalletFailureCreditsOnce is the case the switch

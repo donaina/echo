@@ -276,3 +276,19 @@ func TestSettlementCycleNet(t *testing.T) {
 		t.Fatalf("net = %d, want 3500", cycle.NetPositionMinor)
 	}
 }
+
+// TestInboundIsBookedOnItsSessionsDay: a payment from yesterday's session that
+// is delivered after midnight settles yesterday, so that is its value date.
+func TestInboundIsBookedOnItsSessionsDay(t *testing.T) {
+	f := newFixture(t)
+	yesterday := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+	if _, err := f.store.EnsureSession(context.Background(), "nip-late", yesterday, yesterday, yesterday.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := inbound(t, railServer(t, f), "nip-late", "in-late", "alice", 500); status != http.StatusOK {
+		t.Fatalf("inbound = %d %v", status, out)
+	}
+	if !f.wallet.creditedOn.Equal(yesterday) {
+		t.Fatalf("credited on %s, want %s", f.wallet.creditedOn, yesterday)
+	}
+}

@@ -23,15 +23,17 @@ RETURNING *;
 -- name: DuePostings :many
 -- Blocked postings wait for someone to map their account, so they take only
 -- the room the others leave: enough of them would otherwise stop every posting.
+-- A claim keeps other wallets away until its lease ends.
 WITH due AS (
     SELECT id FROM postings
     WHERE status IN ('pending', 'unknown', 'blocked') AND next_attempt_at <= now()
     ORDER BY status = 'blocked', next_attempt_at
-    LIMIT $1
+    LIMIT sqlc.arg(batch)
     FOR UPDATE SKIP LOCKED
 )
 UPDATE postings p
-SET attempts = p.attempts + 1, updated_at = now()
+SET attempts = p.attempts + 1, updated_at = now(),
+    next_attempt_at = now() + sqlc.arg(lease_seconds)::bigint * interval '1 second'
 FROM due
 WHERE p.id = due.id
 RETURNING p.*;
@@ -41,17 +43,21 @@ UPDATE postings
 SET status = 'posted', core_ref = $2, last_error = NULL, updated_at = now()
 WHERE id = $1;
 
--- name: MarkRejected :exec
+-- name: MarkRejected :execrows
+-- An answer from the core is final: here and below, a worker that lost its
+-- claim cannot replace one.
 UPDATE postings
 SET status = sqlc.arg(new_status), core_ref = sqlc.arg(core_ref), last_error = sqlc.arg(last_error),
     updated_at = now()
-WHERE id = sqlc.arg(id);
+WHERE id = sqlc.arg(id)
+  AND status IN ('pending', 'unknown', 'blocked');
 
 -- name: MarkUnknown :exec
 UPDATE postings
 SET status = 'unknown', last_error = $2, updated_at = now(),
     next_attempt_at = now() + $3::bigint * interval '1 second'
-WHERE id = $1;
+WHERE id = $1
+  AND status IN ('pending', 'unknown', 'blocked');
 
 -- name: RetryPosting :exec
 UPDATE postings
@@ -63,13 +69,15 @@ WHERE id = $1;
 UPDATE postings
 SET status = 'blocked', last_error = $2, updated_at = now(),
     next_attempt_at = now() + $3::bigint * interval '1 second'
-WHERE id = $1;
+WHERE id = $1
+  AND status IN ('pending', 'unknown', 'blocked');
 
 -- name: MarkResolved :exec
 UPDATE postings
 SET status = sqlc.arg(new_status), core_ref = NULLIF(sqlc.arg(core_ref)::text, ''),
     last_error = NULL, updated_at = now()
-WHERE id = sqlc.arg(id);
+WHERE id = sqlc.arg(id)
+  AND status IN ('pending', 'unknown', 'blocked');
 
 -- name: UpdateAccountStatus :exec
 UPDATE accounts SET status = $2, updated_at = now(), version = version + 1 WHERE id = $1;
@@ -92,6 +100,6 @@ JOIN accounts a ON a.id = e.account_id
 JOIN transactions t ON t.id = e.transaction_id
 WHERE a.account_type = 'rail' AND a.currency = sqlc.arg(currency)
   AND t.value_date >= sqlc.arg(from_date) AND t.value_date < sqlc.arg(to_date)
-  -- A value date is never later than its entries, so this drops no row; it
-  -- lets the entries index skip the days before.
+  -- A value date is at most a day later than its entries, so with from_time a
+  -- day early this drops no row; it lets the entries index skip the days before.
   AND e.created_at >= sqlc.arg(from_time);

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -22,8 +23,8 @@ const (
 	DuplicateInCore   = "duplicate-in-core"
 	// PostingRejected is money the ledger has and the core refused.
 	PostingRejected = "posting-rejected"
-	// UnknownStale is a posting the core has not answered by the end of its
-	// business date.
+	// UnknownStale is a posting whose answer from the core the platform has not
+	// recorded by the end of its business date.
 	UnknownStale = "unknown-stale"
 )
 
@@ -58,7 +59,8 @@ type RunOptions struct {
 	Kind         string
 	BusinessDate time.Time
 	Currency     string
-	// MinAmount filters to high-value movements; zero reconciles everything.
+	// MinAmount filters both sides to high-value movements; zero reconciles
+	// everything.
 	MinAmount int64
 }
 
@@ -95,80 +97,97 @@ func (s *Service) Run(ctx context.Context, opts RunOptions) (Run, error) {
 
 	// Match on the reference number first: it is the key the core stores and
 	// the platform generated once.
-	byRef := make(map[string]Payment, len(payments))
-	var duplicates []Payment
-	var rejected, unanswered int
-	for _, p := range payments {
-		switch p.Status {
-		case "posted", "resolved-posted":
-		case "rejected", "resolved-rejected":
-			// Critical whatever its amount: the ledger has money the core
-			// refused. The account was frozen when the core said so.
-			rejected++
-			open(PostingRejected, "critical", p, "the core refused this posting")
-			continue
-		case "unknown":
-			// Still being asked about today; by a past business date the
-			// enquiries have had their chance.
-			if stale {
-				unanswered++
-				open(UnknownStale, "high", p, "the core has not answered this posting")
-			}
-			continue
-		default:
-			continue // pending or blocked: not yet sent to the core
-		}
-		if opts.MinAmount > 0 && p.AmountMinor < opts.MinAmount {
-			continue
-		}
-		if _, seen := byRef[p.ReferenceNumber]; seen {
-			duplicates = append(duplicates, p)
-			continue
-		}
-		byRef[p.ReferenceNumber] = p
-	}
 	coreByRef := make(map[string][]CoreEntry, len(core))
 	for _, e := range core {
 		coreByRef[e.ReferenceNumber] = append(coreByRef[e.ReferenceNumber], e)
 	}
+	below := func(amount int64) bool { return opts.MinAmount > 0 && amount < opts.MinAmount }
 
-	var matched, missingInCore, missingInPayments, mismatched, duplicateCount int
-	unexplained := rejected + unanswered
-	for ref, p := range byRef {
-		entries, ok := coreByRef[ref]
+	var matched, missingInCore, missingInPayments, mismatched, duplicateCount, rejected, unanswered int
+	known := make(map[string]bool, len(payments))
+	for _, p := range payments {
+		if known[p.ReferenceNumber] {
+			if !below(p.AmountMinor) {
+				duplicateCount++
+				open(DuplicateInCore, "critical", p, "the platform posted the reference twice")
+			}
+			continue
+		}
+		known[p.ReferenceNumber] = true
+		if p.Status == "canceled" {
+			continue // never sent: a booking for it is one the platform does not have
+		}
+		// Whatever the core booked for a posting is explained by it, even
+		// before the platform has recorded the core's answer.
+		entries := coreByRef[p.ReferenceNumber]
+		delete(coreByRef, p.ReferenceNumber)
+
+		posted := p.Status == "posted" || p.Status == "resolved-posted"
+		small := below(p.AmountMinor) && (len(entries) == 0 || below(entries[0].AmountMinor))
 		switch {
-		case !ok:
-			missingInCore++
-			unexplained++
-			open(MissingInCore, "high", p, "payments has it; the core does not")
-		case len(entries) > 1:
+		case p.Status == "rejected" || p.Status == "resolved-rejected":
+			// Critical whatever its amount: the ledger has money the core
+			// refused. The account was frozen when the core said so.
+			rejected++
+			note := "the core refused this posting"
+			if len(entries) > 0 {
+				note = "the core refused this posting, yet its statement has it"
+			}
+			open(PostingRejected, "critical", p, note)
+		case len(entries) > 1 && !small:
 			duplicateCount++
-			unexplained++
 			open(DuplicateInCore, "critical", p,
 				fmt.Sprintf("the core booked %d times", len(entries)))
-		case entries[0].AmountMinor != p.AmountMinor:
+		case len(entries) == 1 && entries[0].AmountMinor != p.AmountMinor && !small:
 			mismatched++
-			unexplained++
 			open(AmountMismatch, "critical", p,
 				fmt.Sprintf("payments %d, core %d", p.AmountMinor, entries[0].AmountMinor))
+		case !posted && stale && len(entries) > 0:
+			unanswered++
+			open(UnknownStale, "high", p, "the core has it; the platform has not recorded the answer")
+		case p.Status == "unknown" && stale:
+			// By a past business date the enquiries have had their chance.
+			unanswered++
+			open(UnknownStale, "high", p, "the core has not answered this posting")
+		case !posted || small:
+			// Still being sent or asked about, or not this run's business.
+		case len(entries) == 0:
+			missingInCore++
+			open(MissingInCore, "high", p, "payments has it; the core does not")
 		default:
 			matched++
 		}
-		delete(coreByRef, ref)
 	}
-	for _, dup := range duplicates {
-		unexplained++
-		open(DuplicateInCore, "critical", dup, "the platform posted the reference twice")
+
+	for ref, entries := range coreByRef {
+		entries = slices.DeleteFunc(entries, func(e CoreEntry) bool { return below(e.AmountMinor) })
+		if coreByRef[ref] = entries; len(entries) == 0 {
+			delete(coreByRef, ref)
+		}
+	}
+	if len(coreByRef) > 0 {
+		// A posting made after the first read can be on the statement, which
+		// was read later. Look again before calling its booking unexplained.
+		latest, err := s.payments.Between(ctx, opts.BusinessDate, opts.BusinessDate, opts.Currency)
+		if err != nil {
+			_ = s.store.FailRun(ctx, run.ID, err.Error())
+			return Run{}, err
+		}
+		for _, p := range latest {
+			if !known[p.ReferenceNumber] {
+				delete(coreByRef, p.ReferenceNumber)
+			}
+		}
 	}
 	for ref, entries := range coreByRef {
 		for _, e := range entries {
 			missingInPayments++
-			unexplained++
 			open(MissingInPayments, "high",
 				Payment{ReferenceNumber: ref, AmountMinor: e.AmountMinor, Currency: e.Currency},
 				"the core has it; the platform does not")
 		}
 	}
+	unexplained := missingInCore + missingInPayments + mismatched + duplicateCount + rejected + unanswered
 	if breakErr != nil {
 		_ = s.store.FailRun(ctx, run.ID, breakErr.Error())
 		return Run{}, breakErr

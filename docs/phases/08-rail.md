@@ -78,6 +78,10 @@ so this stage is mostly integration rather than invention.
 - **Inbound never answers success for a credit it did not write.** A wallet failure
   is a retryable `503`; the retry finds the instruction row, credits once, and
   leaves it `applied`.
+- **An inbound credit is booked on its session's business date.** The switch settles
+  it that day, and a retry can arrive after midnight. The date may be tomorrow in UTC,
+  because the switch's day starts earlier; a later one is refused. The core is given
+  the day it was booked, as for a capture.
 - **Settlement is computed from the switch's own answers**, not from the ledger:
   inbound minus outbound over the applied instructions. The ledger's rail account
   is a liability, so its net movement is the negative of that position; the
