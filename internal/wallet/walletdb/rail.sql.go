@@ -7,6 +7,8 @@ package walletdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getRailCredit = `-- name: GetRailCredit :one
@@ -50,4 +52,17 @@ func (q *Queries) RecordRailCredit(ctx context.Context, arg RecordRailCreditPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const suspenseCreditsSince = `-- name: SuspenseCreditsSince :one
+SELECT count(*)::bigint FROM entries e
+JOIN accounts a ON a.id = e.account_id
+WHERE a.account_type = 'suspense' AND e.delta_minor > 0 AND e.created_at >= $1
+`
+
+func (q *Queries) SuspenseCreditsSince(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, suspenseCreditsSince, createdAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

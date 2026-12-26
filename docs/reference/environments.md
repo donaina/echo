@@ -67,6 +67,10 @@ reference patterns to "lose". Reconciliation itself is configured by
 `RECON_DAILY_HOUR` (UTC, default 23), `RECON_INTRADAY_INTERVAL` (default 15m, also how often changed rail days are rechecked),
 `RECON_HIGH_VALUE_MINOR` and `RECON_CORE_STATEMENT_URL` (empty means the mock).
 
+With a real core, map the suspense account when the environment is set up, with
+`POST /v1/accounts/{id}/mapping`. Money that reaches suspense posts against it, and
+until it is mapped those postings are `blocked`.
+
 The rail is configured on the transfer service: `RAIL_MODE` is `sim` (the simulator,
 the local default) or `stub`; `RAIL_INBOUND_TOKEN` is the switch's credential and has
 no default; `RAIL_OPEN_HOUR_UTC` and `RAIL_CUTOFF_HOUR_UTC` bound the session

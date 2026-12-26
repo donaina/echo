@@ -69,6 +69,7 @@ Names follow `echo_<subsystem>_<name>_<unit>`.
 | `echo_recon_breaks_open` | gauge | `kind`, `severity` | The correctness signal |
 | `echo_recon_run_duration_seconds` | histogram | `kind` | Reconciliation cost |
 | `echo_ledger_integrity_breaks_open` | gauge | — | Zero, always, or the platform is in trouble |
+| `echo_suspense_credits_last_day` | gauge | — | Credits to suspense in the last 24 hours, read from the ledger each minute |
 | `echo_unknown_outcomes_open` | gauge | `source` | How many things we cannot say happened |
 
 ### What is deliberately not a metric
@@ -238,6 +239,7 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `LedgerIntegrityBreak` | `echo_ledger_integrity_breaks_open > 0` | critical |
 | `UnknownOutcomeAged` | an unknown older than 15 minutes unresolved | critical |
 | `CoreRejected` | `echo_posting_attempts_total{outcome="rejected"}` rising | critical |
+| `SuspenseCredit` | `echo_suspense_credits_last_day > 0` | high |
 | `SagaStuck` | `echo_transfer_saga_stuck_total > 0` | high |
 | `OutboxLagging` | `echo_outbox_oldest_unpublished_seconds > 30` | high |
 | `ConsumerLagging` | `echo_nats_consumer_lag > 10,000` | high |
@@ -246,8 +248,8 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `WebhookDeadLetter` | any delivery reaches dead letter | warning |
 | `HoldLeak` | `echo_holds_expired_total` rising faster than expected | warning |
 
-**As built.** `deploy/alerts/payments.yml` has nine: `LedgerIntegrityBreak`,
-`BalanceDerivationSlow`, `CoreRejected`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
+**As built.** `deploy/alerts/payments.yml` has ten: `LedgerIntegrityBreak`,
+`BalanceDerivationSlow`, `CoreRejected`, `SuspenseCredit`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
 `SagaUncaptured` (all three on
 `echo_transfer_saga_oldest_seconds`), `WebhookDeadLetters` and
 `NotificationDeadLetters`. The others above, and the burn-rate alerts below, are not
@@ -290,6 +292,7 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `rail-unknown.md`
 - `webhook-dead-letter.md`
 - `postgres-failover.md`
+- `suspense-credit.md`
 
 **As built.** All of these are written. `unknown-outcome.md` is the way in when something
 is unknown and nobody knows what; it leads to the others. `posting-rejected.md` still

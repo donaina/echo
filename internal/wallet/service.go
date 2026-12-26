@@ -93,7 +93,7 @@ type RailCreditCommand struct {
 	Currency         string
 	Instruction      string // the rail's instruction id, for the record
 	Reference        string
-	FallbackSuspense bool   // route to suspense when the destination cannot be credited
+	FallbackSuspense bool   // route to suspense when no wallet can take it
 	ValueDate        string // YYYY-MM-DD the switch settles it on; empty for today
 }
 
@@ -101,10 +101,6 @@ type RailCreditCommand struct {
 // transport boundary on the rail instruction id, so a retried delivery credits
 // once.
 func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCreditCommand, correlationID string) (ledger.Transaction, error) {
-	id, err := requireID("account_id", cmd.AccountID)
-	if err != nil {
-		return ledger.Transaction{}, err
-	}
 	if err := requireAmount(cmd.AmountMinor); err != nil {
 		return ledger.Transaction{}, err
 	}
@@ -117,6 +113,7 @@ func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCredi
 	}
 	var on time.Time
 	if cmd.ValueDate != "" {
+		var err error
 		if on, err = time.Parse(time.DateOnly, cmd.ValueDate); err != nil {
 			return ledger.Transaction{}, validation("value_date", "must be YYYY-MM-DD")
 		}
@@ -130,29 +127,18 @@ func (s *Service) CreditFromRail(ctx context.Context, actor Actor, cmd RailCredi
 		reference = cmd.Instruction
 	}
 
+	var id string
+	var err error
 	if cmd.FallbackSuspense {
-		// An inbound to an unknown or frozen account lands in suspense, not in
-		// the void: the money is visible and reconcilable.
-		if _, err := s.store.Account(ctx, id); err != nil || !creditableAccount(ctx, s.store, id) {
-			suspense, err := s.store.SystemAccount(ctx, Tenant, ledger.AccountSuspense, cmd.Currency)
-			if err != nil {
-				return ledger.Transaction{}, err
-			}
-			id = suspense.ID
-		}
+		id, err = s.railDestination(ctx, cmd.AccountID, cmd.Currency)
+	} else {
+		id, err = requireID("account_id", cmd.AccountID)
 	}
-
+	if err != nil {
+		return ledger.Transaction{}, err
+	}
 	return s.store.CreditFromRail(ctx, actor, id, ledger.AmountMinor(cmd.AmountMinor),
 		cmd.Currency, cmd.Instruction, reference, correlationID, on)
-}
-
-// creditableAccount reports whether a wallet can receive money.
-func creditableAccount(ctx context.Context, store *Store, id string) bool {
-	acc, err := store.Account(ctx, id)
-	if err != nil {
-		return false
-	}
-	return acc.Status != ledger.StatusClosed && acc.Status != ledger.StatusFrozen
 }
 
 // Withdraw debits a wallet into the settlement account.

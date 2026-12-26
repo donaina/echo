@@ -170,7 +170,7 @@ that moved.
 |---|---|
 | `wallet` | A customer's account. Owner is a user id |
 | `fee` | Where fees are collected. One per currency |
-| `suspense` | Where an unexplained leg lands. Must be zero daily |
+| `suspense` | Where an unexplained leg lands, and money from another bank with no account to receive it. Must be zero daily; nothing can take money out of it yet |
 | `settlement` | Position with a counterparty (core, rail). One per counterparty per currency |
 | `fx` | The FX counterparty account for conversions. One per currency |
 
