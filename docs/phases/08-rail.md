@@ -74,7 +74,9 @@ so this stage is mostly integration rather than invention.
   wallet's `rail_credits` table, written with the credit, keeps that true after the
   idempotency key expires: one credit per instruction id, ever, and the same id for
   a different amount or currency is a `409 conflict`. A
-  destination that cannot be credited lands in suspense, not the void.
+  destination that cannot be credited lands in suspense, not the void: an account
+  that is unknown or closed. A frozen account is credited, and keeps the money until
+  it reopens ([ADR 0014](../adr/0014-credit-a-frozen-account-from-the-rail.md)).
 - **Inbound never answers success for a credit it did not write.** A wallet failure
   is a retryable `503`; the retry finds the instruction row, credits once, and
   leaves it `applied`.
@@ -182,7 +184,7 @@ within seconds, and it may retry if it does not get one.
       returns a **retryable failure** and records a pending inbound the platform will
       resolve when the switch retries or when the cycle reconciles. It never returns
       success for a credit it did not write.
-- [ ] An inbound to an unknown or frozen account is rejected with the appropriate
+- [ ] An inbound to an unknown or closed account is rejected with the appropriate
       code, and the money goes to the rail suspense account, not into the void.
 - [ ] A load test at the rail's peak instruction rate is part of the exit criterion.
 
@@ -254,7 +256,9 @@ inbound), plus the rail settlement accounts seeded per currency.
 - [ ] **Settlement mismatch** — the simulator under-reports; a critical break opens.
 - [ ] **Response window** — inbound under peak load responds within the window for
       99.9% of instructions.
-- [ ] **Frozen destination** — an inbound to a frozen account routes to rail suspense
+- [ ] **Frozen destination** — an inbound to a frozen account credits it, and cannot be
+      taken out (ADR 0014).
+- [ ] **No destination** — an inbound to an unknown or closed account routes to suspense
       and is visible.
 
 ## Definition of done

@@ -22,9 +22,9 @@ using the posting's `value_date`.
 
 **What the customer sees.** A frozen account refuses everything that takes money
 out, with `account_frozen`. Funding and transfers from other Echo wallets still
-arrive, and a transfer already sent to another bank still completes. **Money sent
-from another bank does not reach the customer:** it goes to the suspense account,
-and no command moves it from there. Tell the ledger owner about any that arrives.
+arrive, and so does money from another bank. A transfer already sent to another
+bank still completes. While the core refuses this customer it will refuse each of
+these too, and each has to be settled before the account reopens.
 
 **What to do.**
 1. **Look at how many there are.** Many accounts refused with the same reason is

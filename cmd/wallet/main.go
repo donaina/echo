@@ -192,6 +192,9 @@ func sweep(ctx context.Context, logger *slog.Logger, store *wallet.Store, keys *
 			} else if n > 0 {
 				logger.Info("expired holds", "count", n)
 			}
+			if err := store.ReportSuspense(ctx); err != nil {
+				logger.Warn("report suspense credits", "err", err)
+			}
 			if _, err := keys.Sweep(ctx); err != nil {
 				logger.Warn("sweep idempotency keys", "err", err)
 			}

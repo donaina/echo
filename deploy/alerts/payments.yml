@@ -30,6 +30,16 @@ groups:
           description: "The customer's account was frozen. The ledger and the core disagree until someone settles which is right."
           runbook: deploy/runbooks/posting-rejected.md
 
+      # Read from the ledger, so a restart loses none. It clears a day after the
+      # last one, not when the money has gone back.
+      - alert: SuspenseCredit
+        expr: max(echo_suspense_credits_last_day) > 0
+        labels: { severity: high }
+        annotations:
+          summary: "Another bank's money arrived for an account we do not have"
+          description: "It is held in suspense, and nobody has been paid. Someone must arrange its return."
+          runbook: deploy/runbooks/suspense-credit.md
+
   - name: distribution
     rules:
       - alert: OutboxLagging

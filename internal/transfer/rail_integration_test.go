@@ -101,17 +101,16 @@ func TestInboundDuplicateDeliveryCreditsOnce(t *testing.T) {
 	}
 }
 
-// TestInboundToAFrozenAccountGoesToSuspense: money is never dropped, and it is
-// visible.
-func TestInboundToAFrozenAccountGoesToSuspense(t *testing.T) {
+// TestInboundToAnUnknownAccountGoesToSuspense: money is never dropped, and it
+// is visible.
+func TestInboundToAnUnknownAccountGoesToSuspense(t *testing.T) {
 	f := newFixture(t)
 	openSession(t, f, "nip-s1")
-	f.wallet.freeze("frozen-wallet")
 	srv := railServer(t, f)
 
-	status, out := inbound(t, srv, "nip-s1", "instr-2", "frozen-wallet", 1_000)
+	status, out := inbound(t, srv, "nip-s1", "instr-2", "unknown", 1_000)
 	if status != http.StatusOK || out["status"] != "suspense" {
-		t.Fatalf("frozen destination = %d %v", status, out)
+		t.Fatalf("unknown destination = %d %v", status, out)
 	}
 	if got := f.wallet.balanceOf("suspense-account"); got != 1_000 {
 		t.Fatalf("suspense = %d, want 1000", got)
@@ -124,14 +123,13 @@ func TestInboundToAFrozenAccountGoesToSuspense(t *testing.T) {
 func TestSuspenseCreditIsSettled(t *testing.T) {
 	f := newFixture(t)
 	openSession(t, f, "nip-s1")
-	f.wallet.freeze("frozen-wallet")
 	srv := railServer(t, f)
 
 	if status, out := inbound(t, srv, "nip-s1", "in-1", "alice", 3_000); status != 200 || out["status"] != "applied" {
 		t.Fatalf("inbound to alice = %d %v", status, out)
 	}
-	if status, out := inbound(t, srv, "nip-s1", "in-2", "frozen-wallet", 1_000); status != 200 || out["status"] != "suspense" {
-		t.Fatalf("inbound to a frozen wallet = %d %v", status, out)
+	if status, out := inbound(t, srv, "nip-s1", "in-2", "unknown", 1_000); status != 200 || out["status"] != "suspense" {
+		t.Fatalf("inbound to an unknown wallet = %d %v", status, out)
 	}
 
 	day, _ := time.Parse("2006-01-02", time.Now().UTC().Format("2006-01-02"))

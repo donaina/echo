@@ -319,8 +319,8 @@ type fakeWallet struct {
 	txs      map[string]*fakeTx
 	reversed map[string]bool
 
-	// Rail side: the account each instruction credited, and accounts that
-	// cannot receive (frozen or unknown), which route to suspense.
+	// Rail side: the account each instruction credited. Only "unknown" routes
+	// to suspense.
 	railCredits map[string]string
 	creditedOn  time.Time // the value date of the last rail credit
 	frozen      map[string]bool
@@ -365,7 +365,7 @@ func (w *fakeWallet) RailCredit(_ context.Context, accountID string, amount int6
 		return credited, nil
 	}
 	credited := accountID
-	if fallbackSuspense && (w.frozen[accountID] || w.balances[accountID] == 0 && accountID == "unknown") {
+	if fallbackSuspense && accountID == "unknown" {
 		credited = "suspense-account"
 	}
 	w.balances[credited] += amount
