@@ -12,8 +12,8 @@ import (
 )
 
 const addBreakEvent = `-- name: AddBreakEvent :exec
-INSERT INTO break_events (id, break_id, actor, from_status, to_status, note, evidence)
-VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+INSERT INTO break_events (id, break_id, at, actor, from_status, to_status, note, evidence)
+VALUES ($1, $2, clock_timestamp(), $3, $4, $5, $6, $7::jsonb)
 `
 
 type AddBreakEventParams struct {
@@ -26,6 +26,8 @@ type AddBreakEventParams struct {
 	Evidence   []byte
 }
 
+// Stamped when it is written, not when its transaction began: one that waited
+// for the break's lock comes after the one it waited for.
 func (q *Queries) AddBreakEvent(ctx context.Context, arg AddBreakEventParams) error {
 	_, err := q.db.Exec(ctx, addBreakEvent,
 		arg.ID,
@@ -39,8 +41,8 @@ func (q *Queries) AddBreakEvent(ctx context.Context, arg AddBreakEventParams) er
 	return err
 }
 
-const assignBreak = `-- name: AssignBreak :execrows
-UPDATE breaks SET status = 'assigned', assigned_to = $2 WHERE id = $1 AND status = 'open'
+const assignBreak = `-- name: AssignBreak :one
+UPDATE breaks SET status = 'assigned', assigned_to = $2 WHERE id = $1 RETURNING id, run_id, kind, severity, account_ref, reference_number, amount_minor, currency, status, assigned_to, opened_at, resolved_at, evidence
 `
 
 type AssignBreakParams struct {
@@ -48,12 +50,25 @@ type AssignBreakParams struct {
 	AssignedTo *string
 }
 
-func (q *Queries) AssignBreak(ctx context.Context, arg AssignBreakParams) (int64, error) {
-	result, err := q.db.Exec(ctx, assignBreak, arg.ID, arg.AssignedTo)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) AssignBreak(ctx context.Context, arg AssignBreakParams) (Break, error) {
+	row := q.db.QueryRow(ctx, assignBreak, arg.ID, arg.AssignedTo)
+	var i Break
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.Kind,
+		&i.Severity,
+		&i.AccountRef,
+		&i.ReferenceNumber,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.Status,
+		&i.AssignedTo,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.Evidence,
+	)
+	return i, err
 }
 
 const breakAges = `-- name: BreakAges :many
@@ -429,6 +444,17 @@ func (q *Queries) ListRuns(ctx context.Context, limit int32) ([]ReconRun, error)
 	return items, nil
 }
 
+const lockBreak = `-- name: LockBreak :one
+SELECT status FROM breaks WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockBreak(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, lockBreak, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const openBreak = `-- name: OpenBreak :execrows
 INSERT INTO breaks (id, run_id, kind, severity, account_ref, reference_number, amount_minor, currency)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -463,10 +489,10 @@ func (q *Queries) OpenBreak(ctx context.Context, arg OpenBreakParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
-const resolveBreak = `-- name: ResolveBreak :execrows
+const resolveBreak = `-- name: ResolveBreak :one
 UPDATE breaks
 SET status = 'resolved', resolved_at = now(), evidence = $2::jsonb
-WHERE id = $1 AND status <> 'resolved'
+WHERE id = $1 RETURNING id, run_id, kind, severity, account_ref, reference_number, amount_minor, currency, status, assigned_to, opened_at, resolved_at, evidence
 `
 
 type ResolveBreakParams struct {
@@ -474,10 +500,23 @@ type ResolveBreakParams struct {
 	Evidence []byte
 }
 
-func (q *Queries) ResolveBreak(ctx context.Context, arg ResolveBreakParams) (int64, error) {
-	result, err := q.db.Exec(ctx, resolveBreak, arg.ID, arg.Evidence)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ResolveBreak(ctx context.Context, arg ResolveBreakParams) (Break, error) {
+	row := q.db.QueryRow(ctx, resolveBreak, arg.ID, arg.Evidence)
+	var i Break
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.Kind,
+		&i.Severity,
+		&i.AccountRef,
+		&i.ReferenceNumber,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.Status,
+		&i.AssignedTo,
+		&i.OpenedAt,
+		&i.ResolvedAt,
+		&i.Evidence,
+	)
+	return i, err
 }

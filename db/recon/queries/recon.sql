@@ -69,6 +69,9 @@ ON CONFLICT (kind, reference_number, currency) WHERE status <> 'resolved' DO NOT
 -- name: GetBreak :one
 SELECT * FROM breaks WHERE id = $1;
 
+-- name: LockBreak :one
+SELECT status FROM breaks WHERE id = $1 FOR UPDATE;
+
 -- name: ListBreaks :many
 SELECT * FROM breaks
 WHERE (sqlc.arg(status)::text = '' OR status = sqlc.arg(status))
@@ -76,17 +79,19 @@ WHERE (sqlc.arg(status)::text = '' OR status = sqlc.arg(status))
 ORDER BY opened_at DESC, id DESC
 LIMIT sqlc.arg(row_limit);
 
--- name: AssignBreak :execrows
-UPDATE breaks SET status = 'assigned', assigned_to = $2 WHERE id = $1 AND status = 'open';
+-- name: AssignBreak :one
+UPDATE breaks SET status = 'assigned', assigned_to = $2 WHERE id = $1 RETURNING *;
 
--- name: ResolveBreak :execrows
+-- name: ResolveBreak :one
 UPDATE breaks
 SET status = 'resolved', resolved_at = now(), evidence = sqlc.arg(evidence)::jsonb
-WHERE id = $1 AND status <> 'resolved';
+WHERE id = $1 RETURNING *;
 
 -- name: AddBreakEvent :exec
-INSERT INTO break_events (id, break_id, actor, from_status, to_status, note, evidence)
-VALUES ($1, $2, $3, $4, $5, $6, sqlc.arg(evidence)::jsonb);
+-- Stamped when it is written, not when its transaction began: one that waited
+-- for the break's lock comes after the one it waited for.
+INSERT INTO break_events (id, break_id, at, actor, from_status, to_status, note, evidence)
+VALUES ($1, $2, clock_timestamp(), $3, $4, $5, $6, sqlc.arg(evidence)::jsonb);
 
 -- name: BreakEvents :many
 SELECT * FROM break_events WHERE break_id = $1 ORDER BY at;

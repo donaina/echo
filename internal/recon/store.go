@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
 
+	apperr "github.com/donaina/echo/internal/platform/errors"
 	"github.com/donaina/echo/internal/recon/recondb"
 )
 
@@ -146,7 +147,7 @@ func (s *Store) Runs(ctx context.Context, limit int32) ([]Run, error) {
 func (s *Store) Run(ctx context.Context, id string) (Run, error) {
 	row, err := s.q.GetRun(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Run{}, ErrNotFound
+		return Run{}, errNoRun
 	}
 	if err != nil {
 		return Run{}, fmt.Errorf("recon: get run: %w", err)
@@ -154,21 +155,26 @@ func (s *Store) Run(ctx context.Context, id string) (Run, error) {
 	return runFromRow(row), nil
 }
 
-// OpenBreak records a disagreement, at most once while one is open.
+// OpenBreak records a disagreement and the first row of its history together, at
+// most once while one is open.
 func (s *Store) OpenBreak(ctx context.Context, b Break) error {
-	n, err := s.q.OpenBreak(ctx, recondb.OpenBreakParams{
-		ID: b.ID, RunID: b.RunID, Kind: b.Kind, Severity: b.Severity,
-		AccountRef: b.AccountRef, ReferenceNumber: b.ReferenceNumber,
-		AmountMinor: b.AmountMinor, Currency: b.Currency,
-	})
-	if err != nil {
-		return fmt.Errorf("recon: open break: %w", err)
-	}
-	if n > 0 {
-		return s.q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
+	err := pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
+		q := s.q.WithTx(db)
+		n, err := q.OpenBreak(ctx, recondb.OpenBreakParams{
+			ID: b.ID, RunID: b.RunID, Kind: b.Kind, Severity: b.Severity,
+			AccountRef: b.AccountRef, ReferenceNumber: b.ReferenceNumber,
+			AmountMinor: b.AmountMinor, Currency: b.Currency,
+		})
+		if err != nil || n == 0 {
+			return err
+		}
+		return q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
 			ID: newID(), BreakID: b.ID, Actor: "recon", FromStatus: "", ToStatus: "open",
 			Note: b.Note, Evidence: []byte(`{}`),
 		})
+	})
+	if err != nil {
+		return fmt.Errorf("recon: open break: %w", err)
 	}
 	return nil
 }
@@ -192,7 +198,7 @@ func (s *Store) Breaks(ctx context.Context, status, severity string, limit int32
 func (s *Store) Break(ctx context.Context, id string) (Break, error) {
 	row, err := s.q.GetBreak(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Break{}, ErrNotFound
+		return Break{}, errNoBreak
 	}
 	if err != nil {
 		return Break{}, fmt.Errorf("recon: get break: %w", err)
@@ -200,26 +206,42 @@ func (s *Store) Break(ctx context.Context, id string) (Break, error) {
 	return breakFromRow(row), nil
 }
 
+// onBreak runs fn in one transaction holding the break's row lock, so a change
+// and its history commit together and follow on from the change before.
+func (s *Store) onBreak(ctx context.Context, id string, fn func(q *recondb.Queries, status string) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(db pgx.Tx) error {
+		q := s.q.WithTx(db)
+		status, err := q.LockBreak(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNoBreak
+		}
+		if err != nil {
+			return err
+		}
+		return fn(q, status)
+	})
+}
+
 // Assign hands a break to a person and records the transition.
 func (s *Store) Assign(ctx context.Context, id, actor, assignee string) (Break, error) {
-	n, err := s.q.AssignBreak(ctx, recondb.AssignBreakParams{ID: id, AssignedTo: &assignee})
+	var row recondb.Break
+	err := s.onBreak(ctx, id, func(q *recondb.Queries, status string) error {
+		if status != "open" {
+			return apperr.New(apperr.BreakInvalidTransition, "the break is "+status+", not open")
+		}
+		var err error
+		if row, err = q.AssignBreak(ctx, recondb.AssignBreakParams{ID: id, AssignedTo: &assignee}); err != nil {
+			return err
+		}
+		return q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
+			ID: newID(), BreakID: id, Actor: actor, FromStatus: status, ToStatus: "assigned",
+			Note: "assigned to " + assignee, Evidence: []byte(`{}`),
+		})
+	})
 	if err != nil {
 		return Break{}, fmt.Errorf("recon: assign: %w", err)
 	}
-	if n == 0 {
-		b, err := s.Break(ctx, id)
-		if err != nil {
-			return Break{}, err
-		}
-		return Break{}, fmt.Errorf("break %s is %s, not open", id, b.Status)
-	}
-	if err := s.q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
-		ID: newID(), BreakID: id, Actor: actor, FromStatus: "open", ToStatus: "assigned",
-		Note: "assigned to " + assignee, Evidence: []byte(`{}`),
-	}); err != nil {
-		return Break{}, err
-	}
-	return s.Break(ctx, id)
+	return breakFromRow(row), nil
 }
 
 // Resolve closes a break with evidence and records the transition.
@@ -228,38 +250,38 @@ func (s *Store) Resolve(ctx context.Context, id, actor, note string, evidence ma
 	if err != nil {
 		return Break{}, err
 	}
-	before, err := s.Break(ctx, id)
-	if err != nil {
-		return Break{}, err
-	}
-	n, err := s.q.ResolveBreak(ctx, recondb.ResolveBreakParams{
-		ID: id, Evidence: evidenceJSON,
+	var row recondb.Break
+	err = s.onBreak(ctx, id, func(q *recondb.Queries, status string) error {
+		if status == "resolved" {
+			return apperr.New(apperr.BreakInvalidTransition, "the break is already resolved")
+		}
+		var err error
+		if row, err = q.ResolveBreak(ctx, recondb.ResolveBreakParams{ID: id, Evidence: evidenceJSON}); err != nil {
+			return err
+		}
+		return q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
+			ID: newID(), BreakID: id, Actor: actor, FromStatus: status, ToStatus: "resolved",
+			Note: note, Evidence: evidenceJSON,
+		})
 	})
 	if err != nil {
 		return Break{}, fmt.Errorf("recon: resolve: %w", err)
 	}
-	if n == 0 {
-		return Break{}, fmt.Errorf("break %s is already resolved", id)
-	}
-	if err := s.q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
-		ID: newID(), BreakID: id, Actor: actor, FromStatus: before.Status, ToStatus: "resolved",
-		Note: note, Evidence: evidenceJSON,
-	}); err != nil {
-		return Break{}, err
-	}
-	return s.Break(ctx, id)
+	return breakFromRow(row), nil
 }
 
 // Note appends to a break's case file.
 func (s *Store) Note(ctx context.Context, id, actor, note string) error {
-	b, err := s.Break(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
-		ID: newID(), BreakID: id, Actor: actor, FromStatus: b.Status, ToStatus: b.Status,
-		Note: note, Evidence: []byte(`{}`),
+	err := s.onBreak(ctx, id, func(q *recondb.Queries, status string) error {
+		return q.AddBreakEvent(ctx, recondb.AddBreakEventParams{
+			ID: newID(), BreakID: id, Actor: actor, FromStatus: status, ToStatus: status,
+			Note: note, Evidence: []byte(`{}`),
+		})
 	})
+	if err != nil {
+		return fmt.Errorf("recon: note: %w", err)
+	}
+	return nil
 }
 
 func runFromRow(r recondb.ReconRun) Run {

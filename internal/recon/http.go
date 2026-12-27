@@ -2,7 +2,7 @@ package recon
 
 import (
 	"encoding/json"
-	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -211,17 +211,13 @@ func breakBody(b Break) map[string]any {
 	return body
 }
 
+// writeServiceError answers with err's own code. A fault of ours is logged,
+// because the caller is told nothing about it.
 func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
-	var appErr *apperr.Error
-	if errors.As(err, &appErr) {
-		apperr.Write(w, r, appErr)
-		return
+	if e := apperr.From(err); e.Status() >= http.StatusInternalServerError {
+		slog.ErrorContext(r.Context(), "reconciliation request failed", "err", err)
 	}
-	if errors.Is(err, ErrNotFound) {
-		apperr.Write(w, r, apperr.New(apperr.NotFound, "no such record"))
-		return
-	}
-	apperr.Write(w, r, apperr.New(apperr.ValidationFailed, err.Error()))
+	apperr.Write(w, r, err)
 }
 
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, error) {

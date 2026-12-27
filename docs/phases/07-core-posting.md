@@ -104,6 +104,9 @@ reconciliation makes it trustworthy.
 - **A break's deadline is four hours if critical and a day if high**, from when it was
   opened, assigned or not. The deadlines are in the alert, `BreakOverdue`. The operations
   page that lists overdue breaks is not built.
+- **A break and its history row commit together**, under the break's row lock: opening,
+  assigning, resolving and noting. If the history cannot be written the break does not
+  change, and the operator tries again.
 - **A posting that was never sent opens no break**, because the core cannot be missing
   what it was not told. `PostingStuck` reports it after an hour instead.
 - **Local stack has a mock core and a mock statement.** The statement mirrors

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+
+	apperr "github.com/donaina/echo/internal/platform/errors"
 )
 
 // Break kinds, as the stage document names them.
@@ -28,8 +30,10 @@ const (
 	UnknownStale = "unknown-stale"
 )
 
-// ErrNotFound is a break or run nobody has.
-var ErrNotFound = errors.New("not found")
+var (
+	errNoRun   = apperr.New(apperr.NotFound, "no such run")
+	errNoBreak = apperr.New(apperr.BreakNotFound, "no such break")
+)
 
 // Service runs reconciliations and drives breaks.
 type Service struct {
@@ -327,35 +331,27 @@ func closingTime(c Cycle) string { return c.ClosedAt.UTC().Format(time.RFC3339Na
 // Assign hands a break to a person.
 func (s *Service) Assign(ctx context.Context, id, actor, assignee string) (Break, error) {
 	if assignee == "" {
-		return Break{}, fmt.Errorf("an assignee is required")
+		return Break{}, apperr.New(apperr.ValidationFailed, "an assignee is required")
 	}
-	b, err := s.store.Assign(ctx, id, actor, assignee)
-	if err != nil {
-		return Break{}, err
-	}
-	return b, nil
+	return s.store.Assign(ctx, id, actor, assignee)
 }
 
 // Resolve closes a break with evidence. Resolution is an attributed act: the
 // actor, the note and the evidence are the proof.
 func (s *Service) Resolve(ctx context.Context, id, actor, note string, evidence map[string]any) (Break, error) {
 	if note == "" {
-		return Break{}, fmt.Errorf("a note is required to resolve a break")
+		return Break{}, apperr.New(apperr.ValidationFailed, "a note is required to resolve a break")
 	}
 	if len(evidence) == 0 {
-		return Break{}, fmt.Errorf("evidence is required to resolve a break")
+		return Break{}, apperr.New(apperr.ValidationFailed, "evidence is required to resolve a break")
 	}
-	b, err := s.store.Resolve(ctx, id, actor, note, evidence)
-	if err != nil {
-		return Break{}, err
-	}
-	return b, nil
+	return s.store.Resolve(ctx, id, actor, note, evidence)
 }
 
 // Note appends to a break's case file without changing its status.
 func (s *Service) Note(ctx context.Context, id, actor, note string) error {
 	if note == "" {
-		return fmt.Errorf("a note is required")
+		return apperr.New(apperr.ValidationFailed, "a note is required")
 	}
 	return s.store.Note(ctx, id, actor, note)
 }
