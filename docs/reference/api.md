@@ -402,6 +402,10 @@ Feed response:
 | GET | `/v1/recon/breaks` | operator | Break queue |
 | POST | `/v1/recon/breaks/{id}/assign` | operator | Assign |
 | POST | `/v1/recon/breaks/{id}/resolve` | operator | Resolve with evidence |
+| POST | `/v1/recon/breaks/{id}/note` | operator | Append to the case |
+
+An unknown break is `break_not_found`. Assigning one that is not open, or resolving one
+twice, is `break_invalid_transition`.
 
 ## The posting contract (wallet → core)
 
