@@ -56,6 +56,45 @@ func (q *Queries) AssignBreak(ctx context.Context, arg AssignBreakParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const breakAges = `-- name: BreakAges :many
+SELECT kind, severity, count(*) FILTER (WHERE status <> 'resolved')::bigint AS open,
+       COALESCE(EXTRACT(EPOCH FROM now() - min(opened_at) FILTER (WHERE status <> 'resolved')), 0)::float8 AS oldest_seconds
+FROM breaks GROUP BY kind, severity
+`
+
+type BreakAgesRow struct {
+	Kind          string
+	Severity      string
+	Open          int64
+	OldestSeconds float64
+}
+
+// A kind whose breaks are all resolved is still listed, at zero.
+func (q *Queries) BreakAges(ctx context.Context) ([]BreakAgesRow, error) {
+	rows, err := q.db.Query(ctx, breakAges)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BreakAgesRow
+	for rows.Next() {
+		var i BreakAgesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Severity,
+			&i.Open,
+			&i.OldestSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const breakEvents = `-- name: BreakEvents :many
 SELECT id, break_id, at, actor, from_status, to_status, note, evidence FROM break_events WHERE break_id = $1 ORDER BY at
 `
@@ -125,6 +164,71 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (ReconRun,
 		&i.Summary,
 	)
 	return i, err
+}
+
+const daysWithoutRun = `-- name: DaysWithoutRun :many
+WITH clock AS (
+    SELECT $3::timestamptz AT TIME ZONE 'UTC' AS now
+), first AS (
+    SELECT min(GREATEST(business_date, (started_at AT TIME ZONE 'UTC')::date - 1)) AS day
+    FROM recon_runs WHERE split_part(kind, '-', 1) = split_part($1::text, '-', 1)
+), days AS (
+    SELECT d::date AS day, d + interval '1 day' + $4::int * interval '1 hour' AS due
+    FROM clock JOIN first ON first.day IS NOT NULL, generate_series(
+        GREATEST(first.day, clock.now::date - 31)::timestamp,
+        (clock.now::date - 1)::timestamp, interval '1 day') AS d
+)
+SELECT days.day::date AS business_date,
+       EXISTS (SELECT 1 FROM recon_runs r
+               WHERE r.kind = $1 AND r.business_date = days.day AND r.currency = $2
+                 AND r.started_at > $3::timestamptz - interval '15 minutes') AS just_tried
+FROM days, clock
+WHERE days.due <= clock.now AND NOT EXISTS (
+    SELECT 1 FROM recon_runs r
+    WHERE r.kind = $1 AND r.business_date = days.day AND r.currency = $2
+      AND r.status = 'succeeded' AND r.started_at AT TIME ZONE 'UTC' >= days.due)
+ORDER BY days.day DESC
+`
+
+type DaysWithoutRunParams struct {
+	Kind      string
+	Currency  string
+	AsOf      pgtype.Timestamptz
+	DailyHour int32
+}
+
+type DaysWithoutRunRow struct {
+	BusinessDate pgtype.Date
+	JustTried    bool
+}
+
+// Past business dates whose daily run is due and has not succeeded, newest
+// first, from the first day a run of this family covered: Echo has nothing to say
+// of the days before it. A run by hand of some older date does not move that
+// back. A run made before the cut-off saw only part of the day and does not count.
+func (q *Queries) DaysWithoutRun(ctx context.Context, arg DaysWithoutRunParams) ([]DaysWithoutRunRow, error) {
+	rows, err := q.db.Query(ctx, daysWithoutRun,
+		arg.Kind,
+		arg.Currency,
+		arg.AsOf,
+		arg.DailyHour,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DaysWithoutRunRow
+	for rows.Next() {
+		var i DaysWithoutRunRow
+		if err := rows.Scan(&i.BusinessDate, &i.JustTried); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const finishRun = `-- name: FinishRun :exec
@@ -204,6 +308,21 @@ func (q *Queries) GetRun(ctx context.Context, id string) (ReconRun, error) {
 		&i.Summary,
 	)
 	return i, err
+}
+
+const intradayAge = `-- name: IntradayAge :one
+SELECT COALESCE(EXTRACT(EPOCH FROM now() - COALESCE(
+           max(finished_at) FILTER (WHERE status = 'succeeded'), min(started_at))), 0)::float8 AS seconds
+FROM recon_runs WHERE kind = 'core-intraday'
+`
+
+// Seconds since the last intraday run that succeeded or, if none has, since
+// the first was tried.
+func (q *Queries) IntradayAge(ctx context.Context) (float64, error) {
+	row := q.db.QueryRow(ctx, intradayAge)
+	var seconds float64
+	err := row.Scan(&seconds)
+	return seconds, err
 }
 
 const lastRailCycle = `-- name: LastRailCycle :one

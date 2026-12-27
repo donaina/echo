@@ -64,7 +64,8 @@ or `http`, which needs `CORE_URL` and optionally `CORE_TOKEN`. The mock answers
 posted, rejected or unknown on request, and the local stack's reconciliation reads a
 mock statement that mirrors the postings unless `RECON_MOCK_DROP_REFERENCES` names
 reference patterns to "lose". Reconciliation itself is configured by
-`RECON_DAILY_HOUR` (UTC, default 23), `RECON_INTRADAY_INTERVAL` (default 15m, also how often changed rail days are rechecked),
+`RECON_DAILY_HOUR` (UTC, default 23), `RECON_INTRADAY_INTERVAL` (default 15m, also how often changed rail days are rechecked;
+`ReconStopped` expects it to be well under an hour),
 `RECON_HIGH_VALUE_MINOR` and `RECON_CORE_STATEMENT_URL` (empty means the mock).
 
 With a real core, map the suspense account when the environment is set up, with

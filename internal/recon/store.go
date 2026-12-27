@@ -116,6 +116,19 @@ func (s *Store) LastRailCycle(ctx context.Context, day time.Time, currency strin
 	return at, nil
 }
 
+// daysWithoutRun returns the past business dates whose daily run of this kind is
+// due at now and has not succeeded, newest first.
+func (s *Store) daysWithoutRun(ctx context.Context, kind, currency string, hour int, now time.Time) ([]recondb.DaysWithoutRunRow, error) {
+	days, err := s.q.DaysWithoutRun(ctx, recondb.DaysWithoutRunParams{
+		Kind: kind, Currency: currency, DailyHour: int32(hour),
+		AsOf: pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("recon: days without a run: %w", err)
+	}
+	return days, nil
+}
+
 // Runs lists recent runs.
 func (s *Store) Runs(ctx context.Context, limit int32) ([]Run, error) {
 	rows, err := s.q.ListRuns(ctx, limit)
