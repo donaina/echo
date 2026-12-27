@@ -22,7 +22,7 @@ RUN_DIR     := $(if $(filter echo,$(STACK)),.run,.run/$(STACK))
 .PHONY: all build fmt fmt-check lint test test-race test-integration test-contract \
         fuzz loadtest loadtest-up chaos test-e2e verify images images-up images-down \
         vuln helm-lint k8s-secrets generate generate-check infra migrate up down reset \
-        logs clean keys seed-operator wait test-stack
+        logs clean keys seed-operator wait test-stack restore-drill
 
 all: build
 
@@ -107,6 +107,14 @@ test-stack:
 ## that nothing was lost, duplicated, or left stuck.
 chaos: build
 	@bash chaos/run.sh
+
+## The restore drill, on a stack of its own: lose the database under load and
+## restore it, first from a backup that kept up, then from one 5 seconds behind.
+restore-drill:
+	@$(MAKE) STACK=echo-restore GATEWAY_RATE_LIMIT_SCALE=1000 RAIL_SIM_DELAY=150ms up seed-operator
+	@STACK=echo-restore GATEWAY_RATE_LIMIT_SCALE=1000 RAIL_SIM_DELAY=150ms bash chaos/restore.sh
+	@STACK=echo-restore GAP=5 bash chaos/restore.sh
+	@$(MAKE) STACK=echo-restore down
 
 ## Regenerate the code that is generated, and prove it is committed.
 generate:

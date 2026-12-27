@@ -293,6 +293,7 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `webhook-dead-letter.md`
 - `postgres-failover.md`
 - `suspense-credit.md`
+- `restore-from-backup.md`
 
 **As built.** All of these are written. `unknown-outcome.md` is the way in when something
 is unknown and nobody knows what; it leads to the others. `posting-rejected.md` still
