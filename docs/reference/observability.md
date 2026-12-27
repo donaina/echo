@@ -64,9 +64,13 @@ Names follow `echo_<subsystem>_<name>_<unit>`.
 | `echo_transfer_saga_oldest_seconds` | gauge | `state` | One transfer stuck among many that move; `SagaStuck`, `SagaUnresolved` and `SagaUncaptured` read it |
 | `echo_transfer_saga_stuck_total` | counter | `state` | A saga in one state too long |
 | `echo_posting_attempts_total` | counter | `core`, `outcome` | Core integration health |
+| `echo_posting_oldest_seconds` | gauge | `status` | A movement the core has not booked; `pending`, `unknown` or `blocked` |
 | `echo_rail_attempts_total` | counter | `rail`, `outcome` | Rail integration health |
 | `echo_webhook_delivery_failure_rate` | gauge | `subscription_tier` | Partner-facing health |
 | `echo_recon_breaks_open` | gauge | `kind`, `severity` | The correctness signal |
+| `echo_recon_break_oldest_seconds` | gauge | `kind`, `severity` | A break nobody has resolved in time |
+| `echo_recon_days_missing` | gauge | `kind` | Past days whose daily run is due and has not succeeded |
+| `echo_recon_intraday_age_seconds` | gauge | — | Time since an intraday run last succeeded |
 | `echo_recon_run_duration_seconds` | histogram | `kind` | Reconciliation cost |
 | `echo_ledger_integrity_breaks_open` | gauge | — | Zero, always, or the platform is in trouble |
 | `echo_suspense_credits_last_day` | gauge | — | Credits to suspense in the last 24 hours, read from the ledger each minute |
@@ -212,8 +216,9 @@ actually exports today: `echo_http_requests_total`, `echo_http_request_duration_
 `echo_transfer_sagas_by_state`, `echo_notifications_sent_total`,
 `echo_webhook_attempts_total`, `echo_balance_derivation_duration_seconds`,
 `echo_balance_checkpoints_created_total`, `echo_balance_checkpoints_deleted_total`,
-`echo_ledger_integrity_breaks_open`, `echo_posting_attempts_total` and
-`echo_transfer_saga_oldest_seconds`. The other names in the catalogue remain the
+`echo_ledger_integrity_breaks_open`, `echo_posting_attempts_total`,
+`echo_posting_oldest_seconds`, `echo_suspense_credits_last_day`,
+`echo_transfer_saga_oldest_seconds` and the four `echo_recon_` gauges. The other names in the catalogue remain the
 target set; one is deleted rather than added when it has no consumer. The four
 dashboards are not built either.
 
@@ -240,6 +245,11 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `UnknownOutcomeAged` | an unknown older than 15 minutes unresolved | critical |
 | `CoreRejected` | `echo_posting_attempts_total{outcome="rejected"}` rising | critical |
 | `SuspenseCredit` | `echo_suspense_credits_last_day > 0` | high |
+| `PostingStuck` | `echo_posting_oldest_seconds > 3600` | high |
+| `ReconDayMissing` | `echo_recon_days_missing > 0` for an hour | high |
+| `ReconStopped` | no intraday run has succeeded for an hour, or recon is not scraped | high |
+| `CriticalBreak` | any critical break unresolved | critical |
+| `BreakOverdue` | a critical break older than 4 hours, or a high one older than a day | high |
 | `SagaStuck` | `echo_transfer_saga_stuck_total > 0` | high |
 | `OutboxLagging` | `echo_outbox_oldest_unpublished_seconds > 30` | high |
 | `ConsumerLagging` | `echo_nats_consumer_lag > 10,000` | high |
@@ -248,8 +258,9 @@ fails the build: a test in `internal/platform/boundaries` checks each one.
 | `WebhookDeadLetter` | any delivery reaches dead letter | warning |
 | `HoldLeak` | `echo_holds_expired_total` rising faster than expected | warning |
 
-**As built.** `deploy/alerts/payments.yml` has ten: `LedgerIntegrityBreak`,
-`BalanceDerivationSlow`, `CoreRejected`, `SuspenseCredit`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
+**As built.** `deploy/alerts/payments.yml` has fifteen: `LedgerIntegrityBreak`,
+`BalanceDerivationSlow`, `CoreRejected`, `SuspenseCredit`, `PostingStuck`,
+`ReconDayMissing`, `ReconStopped`, `CriticalBreak`, `BreakOverdue`, `OutboxLagging`, `SagaStuck`, `SagaUnresolved` and
 `SagaUncaptured` (all three on
 `echo_transfer_saga_oldest_seconds`), `WebhookDeadLetters` and
 `NotificationDeadLetters`. The others above, and the burn-rate alerts below, are not
@@ -294,6 +305,9 @@ outcome. Query it.* A runbook that suggests otherwise is a bug in the runbook.
 - `postgres-failover.md`
 - `suspense-credit.md`
 - `restore-from-backup.md`
+- `posting-stuck.md`
+- `recon-run-failed.md`
+- `break-overdue.md`
 
 **As built.** All of these are written. `unknown-outcome.md` is the way in when something
 is unknown and nobody knows what; it leads to the others. `posting-rejected.md` still

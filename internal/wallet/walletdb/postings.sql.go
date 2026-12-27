@@ -273,6 +273,36 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) error 
 	return err
 }
 
+const oldestOpenPostings = `-- name: OldestOpenPostings :many
+SELECT status, EXTRACT(EPOCH FROM now() - min(created_at))::bigint AS oldest_seconds
+FROM postings WHERE status IN ('pending', 'unknown', 'blocked') GROUP BY status
+`
+
+type OldestOpenPostingsRow struct {
+	Status        string
+	OldestSeconds int64
+}
+
+func (q *Queries) OldestOpenPostings(ctx context.Context) ([]OldestOpenPostingsRow, error) {
+	rows, err := q.db.Query(ctx, oldestOpenPostings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OldestOpenPostingsRow
+	for rows.Next() {
+		var i OldestOpenPostingsRow
+		if err := rows.Scan(&i.Status, &i.OldestSeconds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const postingByReference = `-- name: PostingByReference :one
 SELECT id, transaction_id, tenant_id, operation_type, account_id, core_account_ref, amount_minor, currency, value_date, reference_number, status, attempts, next_attempt_at, core_ref, last_error, created_at, updated_at, reverses_reference FROM postings WHERE reference_number = $1
 `

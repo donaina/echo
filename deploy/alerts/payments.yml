@@ -40,6 +40,57 @@ groups:
           description: "It is held in suspense, and nobody has been paid. Someone must arrange its return."
           runbook: deploy/runbooks/suspense-credit.md
 
+      # Entries exist and the core has not been told, or has not said. A blocked
+      # one waits for a person to map the account, and opens no break.
+      - alert: PostingStuck
+        expr: max by (status) (echo_posting_oldest_seconds{status=~"pending|unknown|blocked"}) > 3600
+        for: 5m
+        labels: { severity: high }
+        annotations:
+          summary: "The core has not booked a movement for over an hour ({{ $labels.status }})"
+          description: "The ledger has moved money the core does not know about, or has not confirmed."
+          runbook: deploy/runbooks/posting-stuck.md
+
+  - name: reconciliation
+    rules:
+      # A failed day is tried again every 15 minutes, so an hour is four tries.
+      - alert: ReconDayMissing
+        expr: max by (kind) (echo_recon_days_missing) > 0
+        for: 1h
+        labels: { severity: high }
+        annotations:
+          summary: "{{ $value }} past day(s) have no successful {{ $labels.kind }} run"
+          description: "Nobody knows whether the books agree for those days."
+          runbook: deploy/runbooks/recon-run-failed.md
+
+      # Reads nothing at all when recon is down, which is the same problem.
+      - alert: ReconStopped
+        expr: max(echo_recon_intraday_age_seconds) > 3600 or absent(echo_recon_intraday_age_seconds)
+        for: 20m
+        labels: { severity: high }
+        annotations:
+          summary: "Reconciliation has not run for over an hour"
+          description: "Recon is down, or every run fails. A disagreement about a large payment would not be noticed."
+          runbook: deploy/runbooks/recon-run-failed.md
+
+      # A refused posting has its own page, CoreRejected, when it happens.
+      - alert: CriticalBreak
+        expr: max by (kind) (echo_recon_breaks_open{severity="critical", kind!="posting-rejected"}) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The books disagree: {{ $labels.kind }}"
+          description: "{{ $value }} critical break(s) are unresolved. Money is wrong in one of the ledgers."
+          runbook: deploy/runbooks/break-overdue.md
+
+      # The deadlines: four hours for a critical break, a day for a high one.
+      - alert: BreakOverdue
+        expr: max by (kind, severity) (echo_recon_break_oldest_seconds{severity="critical"}) > 14400 or max by (kind, severity) (echo_recon_break_oldest_seconds{severity="high"}) > 86400
+        labels: { severity: high }
+        annotations:
+          summary: "A {{ $labels.severity }} {{ $labels.kind }} break is past its deadline"
+          description: "Nobody has resolved it. Assigning it does not stop the clock."
+          runbook: deploy/runbooks/break-overdue.md
+
   - name: distribution
     rules:
       - alert: OutboxLagging

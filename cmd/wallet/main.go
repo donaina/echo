@@ -195,6 +195,9 @@ func sweep(ctx context.Context, logger *slog.Logger, store *wallet.Store, keys *
 			if err := store.ReportSuspense(ctx); err != nil {
 				logger.Warn("report suspense credits", "err", err)
 			}
+			if err := store.ReportPostings(ctx); err != nil {
+				logger.Warn("report postings", "err", err)
+			}
 			if _, err := keys.Sweep(ctx); err != nil {
 				logger.Warn("sweep idempotency keys", "err", err)
 			}

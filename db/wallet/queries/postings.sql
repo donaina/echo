@@ -20,6 +20,10 @@ SET core_account_ref = EXCLUDED.core_account_ref,
     status = 'active'
 RETURNING *;
 
+-- name: OldestOpenPostings :many
+SELECT status, EXTRACT(EPOCH FROM now() - min(created_at))::bigint AS oldest_seconds
+FROM postings WHERE status IN ('pending', 'unknown', 'blocked') GROUP BY status;
+
 -- name: DuePostings :many
 -- Blocked postings wait for someone to map their account, so they take only
 -- the room the others leave: enough of them would otherwise stop every posting.

@@ -8,8 +8,10 @@ import (
 
 // Scheduler runs the daily reconciliation after the core's cut-off and an
 // intraday one for high-value movements. With the intraday run it also
-// reconciles again any past rail day whose settlement changed. A run that fails
-// is logged and retried on the next tick; a break that exists is not reopened.
+// reconciles again any past rail day whose settlement changed. Whether a day is
+// done is read from the database: one that failed, or that passed while the
+// service was down, is tried until it succeeds. A break that exists is not
+// reopened.
 type Scheduler struct {
 	svc    *Service
 	logger *slog.Logger
@@ -19,14 +21,13 @@ type Scheduler struct {
 	Rail           bool // run the rail settlement reconciliation too
 	IntradayEvery  time.Duration
 	HighValueMinor int64
-	now            func() time.Time
 }
 
 // NewScheduler returns a Scheduler.
 func NewScheduler(svc *Service, logger *slog.Logger) *Scheduler {
 	return &Scheduler{
 		svc: svc, logger: logger, Currency: "NGN", DailyHourUTC: 23,
-		IntradayEvery: 15 * time.Minute, HighValueMinor: 1_000_000, now: time.Now,
+		IntradayEvery: 15 * time.Minute, HighValueMinor: 1_000_000,
 	}
 }
 
@@ -37,32 +38,46 @@ func (s *Scheduler) Run(ctx context.Context) {
 	intraday := time.NewTicker(s.IntradayEvery)
 	defer intraday.Stop()
 
-	lastDaily := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-minute.C:
-			now := s.now().UTC()
-			today := now.Format("2006-01-02")
-			if now.Hour() == s.DailyHourUTC && lastDaily != today {
-				lastDaily = today
-				yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).
-					AddDate(0, 0, -1)
-				s.run(ctx, RunOptions{Kind: "core-daily", BusinessDate: yesterday, Currency: s.Currency})
-				if s.Rail {
-					s.runRail(ctx, yesterday)
-				}
+			s.RunMissingDays(ctx, time.Now())
+			if err := s.Report(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				s.logger.WarnContext(ctx, "report reconciliation", "err", err)
 			}
 		case <-intraday.C:
-			now := s.now().UTC()
-			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 			s.run(ctx, RunOptions{
-				Kind: "core-intraday", BusinessDate: today, Currency: s.Currency,
-				MinAmount: s.HighValueMinor,
+				Kind: "core-intraday", BusinessDate: time.Now().UTC().Truncate(24 * time.Hour),
+				Currency: s.Currency, MinAmount: s.HighValueMinor,
 			})
 			if s.Rail {
 				s.recheckRail(ctx)
+			}
+		}
+	}
+}
+
+func (s *Scheduler) dailyKinds() []string {
+	if s.Rail {
+		return []string{"core-daily", "rail-daily"}
+	}
+	return []string{"core-daily"}
+}
+
+// RunMissingDays runs every daily reconciliation that is due at now and has not
+// succeeded. One tried in the last fifteen minutes is left for later.
+func (s *Scheduler) RunMissingDays(ctx context.Context, now time.Time) {
+	for _, kind := range s.dailyKinds() {
+		days, err := s.svc.store.daysWithoutRun(ctx, kind, s.Currency, s.DailyHourUTC, now)
+		if err != nil {
+			s.logger.ErrorContext(ctx, "find days to reconcile", "kind", kind, "err", err)
+			continue
+		}
+		for _, d := range days {
+			if !d.JustTried && ctx.Err() == nil {
+				s.run(ctx, RunOptions{Kind: kind, BusinessDate: d.BusinessDate.Time, Currency: s.Currency})
 			}
 		}
 	}
@@ -79,22 +94,17 @@ func (s *Scheduler) recheckRail(ctx context.Context) {
 	}
 }
 
-func (s *Scheduler) runRail(ctx context.Context, day time.Time) {
-	run, err := s.svc.RunRail(ctx, RunOptions{Kind: "rail-daily", BusinessDate: day, Currency: s.Currency})
-	if err != nil {
-		s.logger.ErrorContext(ctx, "rail reconciliation failed", "err", err)
-		return
-	}
-	s.logger.InfoContext(ctx, "rail reconciliation finished",
-		"matched", run.Matched, "unexplained", run.Unexplained)
-}
-
 func (s *Scheduler) run(ctx context.Context, opts RunOptions) {
-	run, err := s.svc.Run(ctx, opts)
+	reconcile := s.svc.Run
+	if opts.Kind == "rail-daily" {
+		reconcile = s.svc.RunRail
+	}
+	day := opts.BusinessDate.Format(time.DateOnly)
+	run, err := reconcile(ctx, opts)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "reconciliation failed", "kind", opts.Kind, "err", err)
+		s.logger.ErrorContext(ctx, "reconciliation failed", "kind", opts.Kind, "business_date", day, "err", err)
 		return
 	}
-	s.logger.InfoContext(ctx, "reconciliation finished",
-		"kind", run.Kind, "matched", run.Matched, "unexplained", run.Unexplained)
+	s.logger.InfoContext(ctx, "reconciliation finished", "kind", run.Kind, "business_date", day,
+		"matched", run.Matched, "unexplained", run.Unexplained)
 }

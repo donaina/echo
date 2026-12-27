@@ -25,15 +25,32 @@ var (
 		Help: "Core posting attempts, by outcome.",
 	}, []string{"outcome"})
 
-	postingsBlocked = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "echo_postings_blocked",
-		Help: "Postings waiting for an account mapping.",
-	})
+	postingOldest = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "echo_posting_oldest_seconds",
+		Help: "Age of the oldest posting in each status that still waits for the core.",
+	}, []string{"status"})
 )
 
 // A counter that first appears at one has not increased, so the alert on
 // refusals would miss the first since a restart. It starts at zero instead.
 func init() { postingAttempts.WithLabelValues("rejected") }
+
+// ReportPostings measures how long the oldest unanswered postings have waited.
+// On error the gauges keep their last values.
+func (s *Store) ReportPostings(ctx context.Context) error {
+	rows, err := s.q.OldestOpenPostings(ctx)
+	if err != nil {
+		return err
+	}
+	oldest := map[string]int64{"pending": 0, "unknown": 0, "blocked": 0}
+	for _, r := range rows {
+		oldest[r.Status] = r.OldestSeconds
+	}
+	for status, seconds := range oldest {
+		postingOldest.WithLabelValues(status).Set(float64(seconds)) // float: not money
+	}
+	return nil
+}
 
 // postingDelay is how long a posting waits before the core is asked again:
 // seconds, doubling with each attempt up to an hour.
@@ -175,7 +192,6 @@ func (w *PostingWorker) post(ctx context.Context, p walletdb.Posting) {
 			ID: p.ID, LastError: nullable("no core account mapping"),
 			Column3: 3600,
 		})
-		postingsBlocked.Inc()
 		postingAttempts.WithLabelValues("blocked").Inc()
 		log.WarnContext(ctx, "posting blocked: account has no core mapping")
 		return

@@ -97,6 +97,15 @@ reconciliation makes it trustworthy.
 - **The intraday run is high-value only**, on both sides, above `RECON_HIGH_VALUE_MINOR`,
   every `RECON_INTRADAY_INTERVAL`; the daily run covers everything at
   `RECON_DAILY_HOUR` UTC for the previous business date.
+- **Every past day is reconciled, or an alert says it was not.** Whether a day is done
+  is read from `recon_runs`: one whose run failed, or that passed while recon was down,
+  is tried every 15 minutes until it succeeds, for 31 days. A run made by hand before
+  the day's cut-off does not count, because it saw only part of the day.
+- **A break's deadline is four hours if critical and a day if high**, from when it was
+  opened, assigned or not. The deadlines are in the alert, `BreakOverdue`. The operations
+  page that lists overdue breaks is not built.
+- **A posting that was never sent opens no break**, because the core cannot be missing
+  what it was not told. `PostingStuck` reports it after an hour instead.
 - **Local stack has a mock core and a mock statement.** The statement mirrors
   the postings, so a clean day reconciles; `RECON_MOCK_DROP_REFERENCES` makes it
   "lose" bookings so a game day can open a real break.
