@@ -181,6 +181,12 @@ kills the transfer service until it dies with an instruction recorded and unansw
 fails if that never happens. An instruction recorded but never sent stays `resolving`,
 which is correct: the switch cannot explain it, and it waits for two operators.
 
+`make restore-drill` kills the database and every service under load and restores a
+backup, on a stack named `echo-restore`. With a backup that kept up, every table must be
+identical to the lost disk, except for commits still waiting for the backup, and every
+customer's balance what they were told. With one 5
+seconds behind, the switch's record must name every bank payment that was forgotten.
+
 ## What is deliberately not tested
 
 - **Third-party libraries.** Testing `pgx` or `chi` is testing someone else's contract.

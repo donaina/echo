@@ -86,7 +86,10 @@ Two operational notes:
   provider writing files are all placeholders; ADR 0010 and S9 list what a pilot
   still owes (pen test, restore drill, secret rotation).
 - **Back up Postgres.** The ledger is append-only, which makes backups easy and
-  the loss of them permanent. `pg_dump` nightly, and rehearse the restore.
+  the loss of them permanent. Not with `pg_dump`: it copies one database at a time, and
+  payments come back half made. Copy the whole server and follow its log, as in
+  [restore-from-backup.md](runbooks/restore-from-backup.md); `make restore-drill`
+  rehearses it. Back up `secrets/` too, separately.
 
 ### A shared box with an existing edge
 

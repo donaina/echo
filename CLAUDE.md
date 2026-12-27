@@ -38,6 +38,7 @@ Read the constitution before changing anything that touches money.
 | `make fuzz` | Four fuzz targets, `FUZZTIME` each |
 | `make loadtest-up` / `make loadtest` | The stack with rate limits scaled, then load with an invariant check |
 | `make chaos` | Kill the saga worker and NATS under load, then assert nothing was lost |
+| `make restore-drill` | Lose the database under load and restore it from a backup, on a separate stack (`echo-restore`) |
 | `make test-stack` | End-to-end, load and chaos on a separate stack (`STACK=echo-test`); the local data is untouched |
 
 A single test:

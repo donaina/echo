@@ -59,7 +59,9 @@ blast radius.
   notification is the pilot's addition, and it is named here rather than pretended.
 - **Hardening items that are process, not code** — pen test, restore drill, DR
   runbook, pilot plan, go/no-go — remain documents in `deploy/runbooks/` and the
-  stage's own checklist. The threat model is [ADR 0010](../adr/0010-threat-model.md).
+  stage's own checklist. `make restore-drill` rehearses the restore on a stack of its own;
+  the pilot still owes it on the real hosting, and an accepted RPO and RTO
+  ([runbook](../../deploy/runbooks/restore-from-backup.md)). The threat model is [ADR 0010](../adr/0010-threat-model.md).
 
 ## What you build
 

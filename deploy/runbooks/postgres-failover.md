@@ -67,15 +67,18 @@ The gap runs from the replay time in step 3 to the moment the primary died.
    and compare it with `rail_instructions` in `echo_transfer`. Echo's own
    reconciliation cannot do this: it compares two of our records, and both have
    forgotten.
-2. Ask the core for its bookings in the same period, or run
+2. Transfers between two Echo customers are in nobody else's records. Tell the ledger
+   owner that any in the gap cannot be found.
+3. Ask the core for its bookings in the same period, or run
    `POST /v1/recon/runs` for that day once the gateway is back. Bookings we
    forgot appear as `missing-in-payments`.
-3. A payment they have and we do not is real money. List them all and give the
+4. A payment they have and we do not is real money. List them all and give the
    list to the ledger owner **before** the gateway starts. A customer who
    retries a forgotten transfer would pay twice, because the record that stops
    a repeat was lost with it.
 
-Restoring a backup is the same problem with a longer gap. Follow the same steps.
+Restoring a backup is the same problem with a longer gap:
+[restore-from-backup.md](restore-from-backup.md).
 
 **What not to do.** Do not promote because of a short outage the primary will
 recover from. Do not start the old primary again after promoting; rebuild it as
@@ -91,4 +94,5 @@ synchronous. Losing records is their decision, not the on-call's.
 
 **Exercised** 2026-12-25 on the local test stack: a restart of the primary, and the
 promotion of a synchronous standby after the primary was killed. **Not exercised:** an
-asynchronous standby with records missing, and restoring a backup.
+asynchronous standby with records missing. `make restore-drill` does the same comparison
+with the switch after restoring a backup that was behind.
